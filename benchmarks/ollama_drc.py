@@ -48,8 +48,7 @@ CASES = [
          'Find actors who act only in movies directed by Kurosawa. Include actors who have never acted.',
          """SELECT DISTINCT a.name FROM actors a WHERE NOT EXISTS
          (SELECT 1 FROM acts x WHERE x.actor=a.name AND NOT EXISTS
-          (SELECT 1 FROM movies m WHERE m.title=x.title AND m.director='Kurosawa'))""",
-         in_system_prompt=True),
+          (SELECT 1 FROM movies m WHERE m.title=x.title AND m.director='Kurosawa'))"""),
     Case('only_with_appearance', 'movies',
          'Find actors who have acted in at least one movie and only act in movies directed by Kurosawa.',
          """SELECT DISTINCT a.name FROM actors a WHERE EXISTS
@@ -92,6 +91,82 @@ CASES = [
          'SELECT DISTINCT name,age FROM people WHERE age>=18'),
 ]
 
+ACADEMY_CASES = [
+    Case('logic_courses', 'academy', 'List course codes for courses about Logic.',
+         "SELECT DISTINCT code FROM courses WHERE topic='Logic'"),
+    Case('logic_students', 'academy', 'List names of students enrolled in at least one Logic course.',
+         """SELECT DISTINCT s.name FROM students s WHERE EXISTS
+         (SELECT 1 FROM enrolments e JOIN courses c ON c.code=e.course
+          WHERE e.student=s.name AND c.topic='Logic')"""),
+    Case('no_logic', 'academy', 'List students who are not enrolled in any Logic course.',
+         """SELECT DISTINCT s.name FROM students s WHERE NOT EXISTS
+         (SELECT 1 FROM enrolments e JOIN courses c ON c.code=e.course
+          WHERE e.student=s.name AND c.topic='Logic')"""),
+    Case('only_logic', 'academy',
+         'List students enrolled only in Logic courses. Include students with no enrolments.',
+         """SELECT DISTINCT s.name FROM students s WHERE NOT EXISTS
+         (SELECT 1 FROM enrolments e WHERE e.student=s.name AND NOT EXISTS
+          (SELECT 1 FROM courses c WHERE c.code=e.course AND c.topic='Logic'))"""),
+    Case('nonempty_only_logic', 'academy',
+         'List students enrolled in at least one course and only in Logic courses.',
+         """SELECT DISTINCT s.name FROM students s WHERE EXISTS
+         (SELECT 1 FROM enrolments e WHERE e.student=s.name) AND NOT EXISTS
+         (SELECT 1 FROM enrolments e WHERE e.student=s.name AND NOT EXISTS
+          (SELECT 1 FROM courses c WHERE c.code=e.course AND c.topic='Logic'))"""),
+    Case('every_logic', 'academy',
+         'List students enrolled in every Logic course. Include all students if there are no Logic courses.',
+         """SELECT DISTINCT s.name FROM students s WHERE NOT EXISTS
+         (SELECT 1 FROM courses c WHERE c.topic='Logic' AND NOT EXISTS
+          (SELECT 1 FROM enrolments e WHERE e.student=s.name AND e.course=c.code))"""),
+    Case('level_then_name', 'academy',
+         "Return each student's level first and name second, for levels from 2 through 4 inclusive.",
+         'SELECT DISTINCT level,name FROM students WHERE level>=2 AND level<=4'),
+    Case('logic_or_art', 'academy', 'List students enrolled in a Logic or Art course.',
+         """SELECT DISTINCT s.name FROM students s WHERE EXISTS
+         (SELECT 1 FROM enrolments e JOIN courses c ON c.code=e.course
+          WHERE e.student=s.name AND (c.topic='Logic' OR c.topic='Art'))"""),
+    Case('unattended_courses', 'academy', 'List course codes for courses with no enrolled students.',
+         """SELECT DISTINCT c.code FROM courses c WHERE NOT EXISTS
+         (SELECT 1 FROM enrolments e WHERE e.course=c.code)"""),
+    Case('student_apostrophe', 'academy', "List students whose name is exactly N'Goma.",
+         "SELECT DISTINCT name FROM students WHERE name='N''Goma'"),
+]
+
+EVALUATION_CASES = [
+    Case('region_then_code', 'supply',
+         'For suppliers in North, return region first and supplier code second.',
+         "SELECT DISTINCT region,code FROM suppliers WHERE region='North'"),
+    Case('some_bolts', 'supply', 'List supplier codes for suppliers delivering at least one bolt.',
+         """SELECT DISTINCT s.code FROM suppliers s WHERE EXISTS
+         (SELECT 1 FROM deliveries d JOIN parts p ON p.id=d.part_id
+          WHERE d.supplier_code=s.code AND p.kind='bolt')"""),
+    Case('no_bolts', 'supply', 'Which supplier codes have no deliveries of bolts?',
+         """SELECT DISTINCT s.code FROM suppliers s WHERE NOT EXISTS
+         (SELECT 1 FROM deliveries d JOIN parts p ON p.id=d.part_id
+          WHERE d.supplier_code=s.code AND p.kind='bolt')"""),
+    Case('only_bolts', 'supply',
+         'List codes of suppliers delivering only bolts, including suppliers making no deliveries.',
+         """SELECT DISTINCT s.code FROM suppliers s WHERE NOT EXISTS
+         (SELECT 1 FROM deliveries d WHERE d.supplier_code=s.code AND NOT EXISTS
+          (SELECT 1 FROM parts p WHERE p.id=d.part_id AND p.kind='bolt'))"""),
+    Case('nonempty_only_bolts', 'supply',
+         'List codes of suppliers making at least one delivery and delivering only bolts.',
+         """SELECT DISTINCT s.code FROM suppliers s WHERE EXISTS
+         (SELECT 1 FROM deliveries d WHERE d.supplier_code=s.code) AND NOT EXISTS
+         (SELECT 1 FROM deliveries d WHERE d.supplier_code=s.code AND NOT EXISTS
+          (SELECT 1 FROM parts p WHERE p.id=d.part_id AND p.kind='bolt'))"""),
+    Case('every_bolt', 'supply',
+         'List supplier codes delivering every bolt part. If no bolt parts exist, include all suppliers.',
+         """SELECT DISTINCT s.code FROM suppliers s WHERE NOT EXISTS
+         (SELECT 1 FROM parts p WHERE p.kind='bolt' AND NOT EXISTS
+          (SELECT 1 FROM deliveries d WHERE d.part_id=p.id AND d.supplier_code=s.code))"""),
+    Case('undelivered_parts', 'supply', 'List part IDs for parts with no deliveries.',
+         """SELECT DISTINCT p.id FROM parts p WHERE NOT EXISTS
+         (SELECT 1 FROM deliveries d WHERE d.part_id=p.id)"""),
+    Case('quoted_region', 'supply', "List supplier codes from the region L'Ouest.",
+         "SELECT DISTINCT code FROM suppliers WHERE region='L''Ouest'"),
+]
+
 MOVIE_FIXTURES = [
     ([('Alice',), ('Bob',), ('Carol',), ('Idle',), ("O'Brien",)],
      [('Good', 'Kurosawa'), ('Classic', 'Kurosawa'), ('Bad', 'Other')],
@@ -114,10 +189,32 @@ TEAM_FIXTURES = [
     ([('Ada', 18), ('Idle', 50)], [('One', 'Paris')], [('Ada', 'One')]),
 ]
 
+ACADEMY_FIXTURES = [
+    ([('Alice', 1), ('Binh', 2), ('Cora', 4), ('Idle', 3), ("N'Goma", 5)],
+     [('L1', 'Logic'), ('L2', 'Logic'), ('A1', 'Art'), ('Empty', 'Art')],
+     [('Alice', 'L1'), ('Alice', 'L2'), ('Binh', 'L1'), ('Binh', 'A1'),
+      ('Cora', 'A1'), ("N'Goma", 'L2')]),
+    ([('Dee', 2), ('Eli', 4), ('Fae', 0), ('Idle', 5)],
+     [('X', 'Logic'), ('Y', 'Logic'), ('Z', 'Art')],
+     [('Dee', 'X'), ('Dee', 'Y'), ('Eli', 'X'), ('Eli', 'Z'), ('Fae', 'Z')]),
+    ([('Gale', 2), ('Idle', 3)], [('Other', 'Art')], [('Gale', 'Other')]),
+]
+
+SUPPLY_FIXTURES = [
+    ([('A', 'North'), ('B', 'North'), ('C', 'South'), ('Idle', "L'Ouest")],
+     [('bolt', 1), ('bolt', 2), ('nut', 3), ('nut', 4)],
+     [(1, 'A'), (2, 'A'), (1, 'B'), (3, 'B'), (3, 'C')]),
+    ([('D', 'North'), ('E', "L'Ouest"), ('Idle', 'South')],
+     [('bolt', 7), ('bolt', 8), ('nut', 9), ('nut', 10)],
+     [(7, 'D'), (8, 'E'), (9, 'E')]),
+    ([('F', 'North'), ('Idle', "L'Ouest")], [('nut', 11)], [(11, 'F')]),
+]
+
 
 def create_fixtures(directory):
-    paths = {'movies': [], 'teams': []}
-    for schema, fixtures in (('movies', MOVIE_FIXTURES), ('teams', TEAM_FIXTURES)):
+    paths = {'movies': [], 'teams': [], 'academy': [], 'supply': []}
+    for schema, fixtures in (('movies', MOVIE_FIXTURES), ('teams', TEAM_FIXTURES),
+                             ('academy', ACADEMY_FIXTURES), ('supply', SUPPLY_FIXTURES)):
         for index, rows in enumerate(fixtures):
             path = Path(directory) / f'{schema}-{index}.db'
             with closing(sqlite3.connect(path)) as db:
@@ -126,11 +223,21 @@ def create_fixtures(directory):
                                      'CREATE TABLE movies(title TEXT,director TEXT);'
                                      'CREATE TABLE acts(title TEXT,actor TEXT);')
                     tables = ('actors', 'movies', 'acts')
-                else:
+                elif schema == 'teams':
                     db.executescript('CREATE TABLE people(name TEXT,age INTEGER);'
                                      'CREATE TABLE teams(team TEXT,city TEXT);'
                                      'CREATE TABLE memberships(person TEXT,team TEXT);')
                     tables = ('people', 'teams', 'memberships')
+                elif schema == 'academy':
+                    db.executescript('CREATE TABLE students(name TEXT,level INTEGER);'
+                                     'CREATE TABLE courses(code TEXT,topic TEXT);'
+                                     'CREATE TABLE enrolments(student TEXT,course TEXT);')
+                    tables = ('students', 'courses', 'enrolments')
+                else:
+                    db.executescript('CREATE TABLE suppliers(code TEXT,region TEXT);'
+                                     'CREATE TABLE parts(kind TEXT,id INTEGER);'
+                                     'CREATE TABLE deliveries(part_id INTEGER,supplier_code TEXT);')
+                    tables = ('suppliers', 'parts', 'deliveries')
                 for table, values in zip(tables, rows):
                     placeholders = ','.join('?' for _ in values[0])
                     db.executemany(f'INSERT INTO {table} VALUES ({placeholders})', values)
@@ -234,9 +341,13 @@ def main():
         'qwen2.5-coder:1.5b', 'qwen3:1.7b', 'gemma4:e4b',
     ])
     parser.add_argument('--repeats', type=int, default=2)
+    parser.add_argument('--suite', choices=('regression', 'academy', 'evaluation'), default='regression')
     parser.add_argument('--max-model-seconds', type=float, default=600)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
+    selected_cases = {
+        'regression': CASES, 'academy': ACADEMY_CASES, 'evaluation': EVALUATION_CASES,
+    }[args.suite]
     if args.repeats < 1 or args.max_model_seconds <= 0:
         parser.error('Repeats and model time budget must be positive.')
     tags = {model['name']: model for model in read_api('/api/tags')['models']}
@@ -250,6 +361,11 @@ def main():
         'protocol': {
             'repeats': args.repeats, 'max_model_seconds': args.max_model_seconds,
             'max_attempts': Ollama.MAX_ATTEMPTS, 'system_prompt': Ollama.SYSTEM_PROMPT,
+            'prompt_version': Ollama.PROMPT_VERSION,
+            'response_format': Ollama.RESPONSE_FORMAT,
+            'teaching_schema': Ollama.TEACHING_SCHEMA,
+            'teaching_examples': Ollama.TEACHING_EXAMPLES,
+            'suite': args.suite,
             'notes': [
                 'Sequential, single-client, local benchmark; downloads excluded.',
                 'Unmodified production generation prompt, options and validation.',
@@ -257,12 +373,15 @@ def main():
                 'Only schemas/questions are sent to the model, never fixture rows.',
                 'One cold query then shuffled warm cases; nearest-rank p95 includes failures.',
                 'Loaded size/VRAM are Ollama estimates, not process RSS or whole-server peak RAM.',
-                'The only_including_idle case is demonstrated in the system prompt.',
+                'Regression and academy cases were inspected during prompt development.',
+                'Supply evaluation was authored after prompt 8 was frozen; do not reuse as held out after tuning.',
+                'The actors full-table query is supplied as a schema-grounded example.',
                 'Result agreement on finite fixtures is not proof of logical equivalence.',
             ],
         },
-        'cases': [case.__dict__ for case in CASES],
-        'fixtures': {'movies': MOVIE_FIXTURES, 'teams': TEAM_FIXTURES},
+        'cases': [case.__dict__ for case in selected_cases],
+        'fixtures': {'movies': MOVIE_FIXTURES, 'teams': TEAM_FIXTURES,
+                     'academy': ACADEMY_FIXTURES, 'supply': SUPPLY_FIXTURES},
         'models': [],
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -288,7 +407,8 @@ def main():
                 Ollama._request('/api/generate', {'model': model, 'keep_alive': 0})
                 try:
                     for repeat in range(-1, args.repeats):
-                        cases = [CASES[2]] if repeat == -1 else list(CASES)
+                        cold_case = selected_cases[2] if args.suite == 'regression' else selected_cases[1]
+                        cases = [cold_case] if repeat == -1 else list(selected_cases)
                         random.Random(42 + repeat).shuffle(cases)
                         for case in cases:
                             if time.perf_counter() - model_started >= args.max_model_seconds:

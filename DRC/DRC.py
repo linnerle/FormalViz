@@ -132,7 +132,11 @@ def _check_schema(tree, db):
                 raise ValueError(f"Relation {name} does not exist")
             domains = db.getDomains(name)
             if len(domains) != len(node['args']):
-                raise ValueError(f"Arity mismatch for relation {name}")
+                raise ValueError(
+                    f"Arity mismatch for relation {name}: expected {len(domains)} "
+                    f"arguments in order ({', '.join(db.getAttributes(name))}), "
+                    f"got {len(node['args'])}"
+                )
             for (value, datatype), domain in zip(node['args'], domains):
                 expected = 'str' if domain.upper() in ('VARCHAR', 'TEXT') else 'num'
                 if datatype == 'col':
@@ -205,7 +209,16 @@ def _validate(tree, db):
     if not head or len(set(head)) != len(head):
         raise ValueError("Query must have distinct output variables")
     if set(head) != set(prepared['free_var_list']):
-        raise ValueError("Output variables before '|' must equal the free variables of the formula")
+        raise ValueError(
+            "Output variables before '|' must equal the free variables of the formula. "
+            f"Output: {', '.join(head)}. "
+            f"Free: {', '.join(prepared['free_var_list'])}. "
+            f"Non-output free variables needing quantifiers: "
+            f"{', '.join(sorted(set(prepared['free_var_list']) - set(head))) or '(none)'}. "
+            f"Output variables missing from the formula: "
+            f"{', '.join(sorted(set(head) - set(prepared['free_var_list']))) or '(none)'}. "
+            "Keep requested output columns; quantify other variables with exists[VARS](...)."
+        )
     _check_schema(prepared, db)
     _check_safety(prepared['child'], set())
     return prepared

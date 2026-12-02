@@ -165,11 +165,13 @@ Manual entry and the translation/execution APIs do not require Ollama.
    OLLAMA_MODEL=qwen3:4b python app.py
    ```
    Pull the chosen tag first with `ollama pull`. This is a configuration
-   example, not a model recommendation. In the local 14-question benchmark
+   example, not a model recommendation. With the original v1 generation prompt,
+   the local 14-question benchmark
    (two warm repetitions), all five tested sub-2B models produced zero
    accepted candidates. `qwen3:4b` answered 8/28 correctly and `gemma4:e4b`
    answered 13/28 correctly; both also produced accepted but incorrect
-   interpretations. None is reliable enough as-is with the current prompt.
+   interpretations. Those measurements predate the revised generation
+   guidance and response constraints; see the current measurements below.
    Safety validation does not establish English intent. Benchmark on your
    deployment hardware and review generated queries before use.
 4. Select a database, enter an English question, and click **Generate candidate
@@ -196,8 +198,26 @@ speed depend on the selected model and machine.
 
 `DRC.Ollama.generate_drc_candidate(question, db_path)` checks candidates through
 the existing DRC parser, schema/type/scope/safety checks, DLOG checks and RA/SQL
-translation without executing them. Rejected candidates receive validation
-feedback for at most three attempts. There is a 120-second timeout per Ollama
+translation without executing them. The generator provides explicit DRC
+grammar and worked examples on a separate teaching schema, emphasizing
+positional arities, quantifying unused columns, requested output order and
+the different meanings of "some", "only" and "every". It also supplies valid
+full-tuple and first-column projection examples built from the selected
+schema, without reading any rows. Repairs retain the original schema/request
+and only the most recent rejected candidate, rather than accumulating bad
+answers. The response schema constrains query strings to braced scalar-variable
+notation and prevents tuple-style field access, while allowing decimals and
+punctuation inside quoted literals. These lexical constraints do not enforce
+the complete grammar, scope or meaning; the backend remains authoritative.
+
+Unsupported or unclear requests can produce an explicit error instead of
+a misleading substitute query (for example, counting or sorting). Rejected
+candidates receive detailed backend feedback for at most three attempts:
+arity errors identify the expected column order, and scope errors name
+unquantified variables. The initial request uses temperature 0; repair
+attempts use 0.2 to permit alternative repairs.
+No automatic query rewriting drops conditions or adds output variables.
+There is a 120-second timeout per Ollama
 request. If generation fails, the UI shows an error, preserves the existing DRC
 input, and clears old results; an invalid candidate is never inserted as an
 accepted query. Missing models or an unavailable service do not affect manual
@@ -221,8 +241,8 @@ three-attempt validation/repair loop. It compares results against independent
 SQL oracles on three synthetic data fixtures per schema, rather than treating
 every accepted expression as a correct interpretation. The 14 questions cover
 joins, negation, "some"/"only"/"every", vacuous truth, numeric boundaries,
-apostrophes and output-column order. One question is already demonstrated in
-the production prompt and is explicitly marked in the results.
+apostrophes and output-column order. The actors full-table query is supplied
+as a schema-generated example, so these development cases are not held out.
 
 Install the models to compare, then run from the repository root:
 
@@ -244,6 +264,43 @@ excluded. Reports are saved after every query and include cold-query latency,
 warm median/p95 including failures, validation attempts, correct/incorrect/
 rejected counts, installed model sizes, digests and Ollama loaded-memory
 snapshots. Loaded sizes are not whole-server peak RAM or process RSS.
+Reports record the prompt version, full prompt, teaching examples and response
+format as well as per-attempt generation options. Use `--suite academy` for
+ten student/course development questions, or `--suite evaluation` for eight
+supplier/part questions with different argument positions and numeric join keys:
+
+```bash
+python3 -m benchmarks.ollama_drc --models gemma4:e4b \
+  --suite evaluation --repeats 2 --output /tmp/formalviz-ollama-evaluation.json
+```
+
+The regression and academy cases were inspected during prompt development.
+The supply evaluation was authored after prompt 8 was frozen and was not used
+to tune it. Report evaluation measurements separately; after any further tuning
+against its failures, that suite becomes development data too. These cases are
+not a broad natural-language generalization guarantee.
+
+#### Current generation measurements
+
+On the same local M1 Pro machine and `gemma4:e4b`, with two warm repetitions:
+
+| Prompt / suite | Correct | Accepted wrong | Rejected | Warm median, all outcomes |
+|---|---:|---:|---:|---:|
+| Original v1 / regression | 13/28 | 2 | 13 | 1.46 s |
+| Revised v8 / regression (development) | 26/28 | 0 | 2 | 1.14 s |
+| Revised v8 / academy (development) | 6/20 | 2 | 12 | 3.40 s |
+| Revised v8 / supply (untouched evaluation) | 9/16 | 0 | 7 | 2.87 s |
+
+The revised regression p95 was 5.00 s; supply evaluation p95 was 8.02 s.
+Cold requests took 10.61 s and 12.49 s respectively. The model was not
+replaced or downloaded again, and native thinking remains disabled.
+
+The large improvement on the tuned regression set does **not** make this a
+reliable general-purpose translator. New-schema generation still fails often;
+even formally accepted candidates can have the wrong output columns or intent.
+Keep this optional and review every candidate. These figures do not establish
+accuracy or latency on a small CPU-only server.
+
 `--max-model-seconds` limits the time spent starting new cases for each model;
 an in-flight generation still follows the production request timeouts.
 
