@@ -1,47 +1,3 @@
-// Lambda resizable divider
-function initializeLambdaResizableDivider() {
-  const divider = document.getElementById("divider");
-  const leftSection = document.querySelector(".lambda-left-section");
-  const rightSection = document.querySelector(".lambda-right-section");
-  const container = document.getElementById("app-container");
-
-  // Only run if all elements exist and are visible
-  if (!divider || !leftSection || !rightSection || !container) {
-    setTimeout(initializeLambdaResizableDivider, 100);
-    return;
-  }
-
-  // Prevent double-binding if both RAViz and Lambda are present
-  if (divider.hasAttribute("data-lambda-resize")) return;
-  divider.setAttribute("data-lambda-resize", "true");
-
-  let isDragging = false;
-
-  divider.addEventListener("mousedown", (e) => {
-    // Only activate if lambda sections are present
-    if (!leftSection || !rightSection) return;
-    isDragging = true;
-    document.body.style.cursor = "ew-resize";
-    e.preventDefault();
-  });
-
-  document.addEventListener("mousemove", (e) => {
-    if (!isDragging) return;
-    const containerWidth = container.offsetWidth;
-    const leftWidth = e.clientX - container.getBoundingClientRect().left;
-    if (leftWidth >= 300 && leftWidth <= containerWidth - 100) {
-      leftSection.style.flexBasis = `${leftWidth}px`;
-      rightSection.style.flexBasis = `${containerWidth - leftWidth}px`;
-    }
-  });
-
-  document.addEventListener("mouseup", () => {
-    isDragging = false;
-    document.body.style.cursor = "default";
-  });
-}
-
-document.addEventListener("DOMContentLoaded", initializeLambdaResizableDivider);
 document.addEventListener("DOMContentLoaded", function () {
   const schemaContainer = document.getElementById("schema-container");
 
@@ -72,207 +28,6 @@ window.dash_clientside = Object.assign({}, window.dash_clientside, {
   },
 });
 
-function observeCytoscapeTree() {
-  const cyElement = document.getElementById("cytoscape-tree");
-
-  if (cyElement) {
-    const resizeObserver = new ResizeObserver((entries) => {
-      entries.forEach((entry) => {
-        if (window.cy) {
-          cy.resize();
-          cy.center();
-          cy.fit();
-        }
-      });
-    });
-    resizeObserver.observe(cyElement);
-  } else {
-    console.log("Waiting for 'cytoscape-tree' to load...");
-    setTimeout(observeCytoscapeTree, 100);
-  }
-}
-
-document.addEventListener("DOMContentLoaded", observeCytoscapeTree);
-
-function initializeResizableDivider() {
-  const divider = document.getElementById("divider");
-  const leftSection = document.getElementById("left-section");
-  const rightSection = document.getElementById("right-section");
-  const container = document.getElementById("app-container");
-
-  // Check if elements exist
-  if (!divider || !leftSection || !rightSection || !container) {
-    console.log("Waiting for elements to load...");
-    setTimeout(initializeResizableDivider, 100);
-    return;
-  }
-
-  let isDragging = false;
-
-  divider.addEventListener("mousedown", (e) => {
-    isDragging = true;
-    document.body.style.cursor = "ew-resize";
-    e.preventDefault();
-  });
-
-  document.addEventListener("mousemove", (e) => {
-    if (!isDragging) return;
-
-    const containerWidth = container.offsetWidth;
-    const leftWidth = e.clientX;
-
-    if (leftWidth >= 450 && leftWidth <= containerWidth - 50) {
-      leftSection.style.flexBasis = `${leftWidth}px`;
-      rightSection.style.flexBasis = `${containerWidth - leftWidth}px`;
-    }
-  });
-
-  document.addEventListener("mouseup", () => {
-    isDragging = false;
-    document.body.style.cursor = "default";
-  });
-}
-
-document.addEventListener("DOMContentLoaded", initializeResizableDivider);
-
-function initializeTreeTableResizableDivider() {
-  const divider = document.getElementById("tree-table-divider");
-  const treeSection = document.getElementById("cytoscape-tree");
-  const tableSection = document.querySelector(".table-and-pagination");
-  const container = document.querySelector(".tree-table-container");
-
-  if (!divider || !treeSection || !tableSection || !container) {
-    setTimeout(initializeTreeTableResizableDivider, 100);
-    return;
-  }
-
-  let isDragging = false;
-  let startX = 0;
-  let startTreeWidth = 0;
-
-  divider.addEventListener("mousedown", (e) => {
-    isDragging = true;
-    startX = e.clientX;
-    startTreeWidth = treeSection.getBoundingClientRect().width;
-    document.body.style.cursor = "ew-resize";
-    e.preventDefault();
-  });
-
-  document.addEventListener("mousemove", (e) => {
-    if (!isDragging) return;
-
-    const deltaX = e.clientX - startX;
-    const newTreeWidth = startTreeWidth + deltaX;
-
-    const containerWidth = container.getBoundingClientRect().width;
-
-    if (newTreeWidth >= 10 && newTreeWidth <= containerWidth - 10) {
-      treeSection.style.flexBasis = `${newTreeWidth}px`;
-      tableSection.style.flexBasis = `${containerWidth - newTreeWidth}px`;
-    }
-  });
-
-  document.addEventListener("mouseup", () => {
-    isDragging = false;
-    document.body.style.cursor = "default";
-  });
-}
-
-document.addEventListener(
-  "DOMContentLoaded",
-  initializeTreeTableResizableDivider
-);
-
-function initializeDatalogTreeTableResizableDivider() {
-  const divider = document.getElementById("datalog-tree-table-divider");
-  const treeSection = document.getElementById("datalog-graph");
-  const tableSection = document.querySelector(
-    ".datalog-tree-table-container .table-and-pagination"
-  );
-  const container = document.querySelector(".datalog-tree-table-container");
-
-  if (!divider || !treeSection || !tableSection || !container) {
-    setTimeout(initializeDatalogTreeTableResizableDivider, 100);
-    return;
-  }
-
-  let isDragging = false;
-
-  divider.addEventListener("mousedown", (e) => {
-    isDragging = true;
-    document.body.style.cursor = "ew-resize";
-    e.preventDefault();
-  });
-
-  document.addEventListener("mousemove", (e) => {
-    if (!isDragging) return;
-
-    const containerWidth = container.offsetWidth;
-    const containerRect = container.getBoundingClientRect();
-    const leftWidth = e.clientX - containerRect.left;
-    const dividerWidth = 2; // Fixed divider width
-
-    if (leftWidth >= 100 && leftWidth <= containerWidth - 100) {
-      // Use width and flex: none instead of flex-basis
-      treeSection.style.setProperty("flex", "none", "important");
-      treeSection.style.setProperty(
-        "width",
-        `${leftWidth - dividerWidth / 2}px`,
-        "important"
-      );
-
-      // Keep divider visible and fixed
-      divider.style.setProperty("flex", "none", "important");
-      divider.style.setProperty("width", `${dividerWidth}px`, "important");
-      divider.style.setProperty("order", "1", "important");
-
-      tableSection.style.setProperty("flex", "none", "important");
-      tableSection.style.setProperty(
-        "width",
-        `${containerWidth - leftWidth - dividerWidth / 2}px`,
-        "important"
-      );
-      tableSection.style.setProperty("order", "2", "important");
-
-      // Trigger cytoscape resize and re-center after a short delay
-      setTimeout(() => {
-        const cyElement = document.getElementById("datalog-graph");
-        if (cyElement && cyElement._cyreg && cyElement._cyreg.cy) {
-          const cy = cyElement._cyreg.cy;
-          cy.resize();
-          cy.fit();
-          cy.center();
-        }
-      }, 50);
-    }
-  });
-
-  document.addEventListener("mouseup", () => {
-    // Only center if we were actually dragging the divider
-    const wasDragging = isDragging;
-    isDragging = false;
-    document.body.style.cursor = "default";
-
-    // Final resize and center after divider dragging is complete
-    if (wasDragging) {
-      setTimeout(() => {
-        const cyElement = document.getElementById("datalog-graph");
-        if (cyElement && cyElement._cyreg && cyElement._cyreg.cy) {
-          const cy = cyElement._cyreg.cy;
-          cy.resize();
-          cy.fit();
-          cy.center();
-        }
-      }, 100);
-    }
-  });
-}
-
-document.addEventListener(
-  "DOMContentLoaded",
-  initializeDatalogTreeTableResizableDivider
-);
-
 // Function to center and fit the datalog graph
 function centerDatalogGraph() {
   const cyElement = document.getElementById("datalog-graph");
@@ -289,3 +44,112 @@ function centerDatalogGraph() {
 
 // Make the function globally available for Dash callbacks
 window.centerDatalogGraph = centerDatalogGraph;
+
+window.initializeWorkspaceDividers = function () {
+  const workspace = document.querySelector(".tool-workspace");
+  if (!workspace) return;
+  const graph = workspace.querySelector(".workspace-graph");
+  const container = workspace.querySelector(".workspace-layout");
+  if (!graph || !container) return;
+
+  function resizeGraph() {
+    const cy = graph._cyreg?.cy;
+    if (cy) {
+      cy.resize();
+      cy.fit(undefined, 30);
+    }
+  }
+
+  function bindDivider(divider, left, right, minimumLeft, minimumRight) {
+    if (!divider || !left || !right || divider.dataset.resizeBound) return;
+    divider.dataset.resizeBound = "true";
+    divider.setAttribute("role", "separator");
+    divider.setAttribute("aria-orientation", "vertical");
+    divider.tabIndex = 0;
+    let startX = 0;
+    let startWidth = 0;
+    let previousCursor = "";
+
+    function limits() {
+      const available = left.getBoundingClientRect().width + right.getBoundingClientRect().width;
+      return {
+        available,
+        min: Math.min(minimumLeft, available / 2),
+        max: available - Math.min(minimumRight, available / 2),
+      };
+    }
+
+    function updateValue() {
+      const { available, min, max } = limits();
+      if (!available) return;
+      divider.setAttribute("aria-valuemin", Math.round(100 * min / available));
+      divider.setAttribute("aria-valuemax", Math.round(100 * max / available));
+      divider.setAttribute("aria-valuenow", Math.round(100 * left.getBoundingClientRect().width / available));
+    }
+
+    function resize(width) {
+      const { available, min, max } = limits();
+      const fraction = Math.max(min, Math.min(width, max)) / available;
+      left.style.setProperty("flex",
+        `0 0 calc(${100 * fraction}% - var(--resize-gutter) * ${fraction})`, "important");
+      right.style.setProperty("flex", "1 1 0", "important");
+      left.style.minWidth = "0";
+      right.style.minWidth = "0";
+      updateValue();
+      resizeGraph();
+    }
+
+    divider.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      startX = event.clientX;
+      startWidth = left.getBoundingClientRect().width;
+      previousCursor = document.body.style.cursor;
+      divider.setPointerCapture(event.pointerId);
+      divider.classList.add("is-resizing");
+      document.body.style.cursor = "ew-resize";
+      event.preventDefault();
+    });
+    divider.addEventListener("pointermove", (event) => {
+      if (!divider.hasPointerCapture(event.pointerId)) return;
+      resize(startWidth + event.clientX - startX);
+    });
+    divider.addEventListener("pointerup", (event) => {
+      if (divider.hasPointerCapture(event.pointerId)) divider.releasePointerCapture(event.pointerId);
+    });
+    divider.addEventListener("lostpointercapture", () => {
+      divider.classList.remove("is-resizing");
+      document.body.style.cursor = previousCursor;
+      resizeGraph();
+    });
+    divider.addEventListener("keydown", (event) => {
+      const width = left.getBoundingClientRect().width;
+      const step = event.shiftKey ? 80 : 24;
+      const { min, max } = limits();
+      const widths = { ArrowLeft: width - step, ArrowRight: width + step, Home: min, End: max };
+      if (!(event.key in widths)) return;
+      event.preventDefault();
+      resize(widths[event.key]);
+    });
+    updateValue();
+  }
+
+  bindDivider(container.querySelector(":scope > .divider"),
+    container.querySelector(".left-section"), container.querySelector(".right-section"), 280, 160);
+  const treeContainer = graph.closest(".tree-table-container");
+  if (treeContainer) {
+    bindDivider(treeContainer.querySelector(":scope > .divider"),
+      graph, treeContainer.querySelector(".table-and-pagination"), 120, 160);
+  }
+  if (!graph.dataset.workspaceResize) {
+    graph.dataset.workspaceResize = "true";
+    new ResizeObserver(resizeGraph).observe(graph);
+  }
+};
+
+document.addEventListener("DOMContentLoaded", () => {
+  new MutationObserver(window.initializeWorkspaceDividers).observe(document.body, {
+    childList: true,
+    subtree: true,
+  });
+  window.initializeWorkspaceDividers();
+});

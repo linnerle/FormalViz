@@ -1,3 +1,6 @@
+from ui_components import UI_FONT
+
+
 lambda_cytoscape_stylesheet = [
     {
         'selector': 'node',
@@ -10,6 +13,7 @@ lambda_cytoscape_stylesheet = [
             'width': 30,
             'height': 30,
             'font-size': '16px',
+            'font-family': UI_FONT,
             'font-weight': 'normal', 
             'border-width': 1,  
             'border-color': '#888888'

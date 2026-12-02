@@ -3,6 +3,7 @@
 - [Company.db](#companydb)
 - [Baseball.db](#baseballdb)
 - [Classroom.db](#classroomdb)
+- [Movies2.db](#movies2db)
 
 <div data-db="company">
 
@@ -192,4 +193,23 @@ Get total number of seats in each building
 Get total number of seats in all classrooms
 ```aggregate[(total_seats), (SUM(cap))](room);
 ```
+</div>
+
+<div data-db="movies2">
+
+<h2 id="movies2db">Movies2.db</h2>
+
+**TIP:** Click to directly insert query
+
+### Query 1
+Retrieve the names of actors who act only in movies directed by Kurosawa.
+```project[A](rename[A](actors))
+minus
+project[A](
+rename[M,A](acts) join (project[M](rename[M,A](acts))
+minus
+project[M](select[D='Kurosawa'](rename[M,D](movies))))
+); 
+```
+
 </div>

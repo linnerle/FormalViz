@@ -111,30 +111,35 @@ def get_md_file_content(filename):
 layout = html.Div([
     dcc.Store(id='tree'),
     dcc.Store(id='prevtrees'),
-    html.Div(id="app-container", children=[
-        html.Div(className="lambda-left-section", children=[
-            html.Div(className="lambda-input-pcontainer", children=[
+    html.Div(id="app-container", className="workspace-layout", children=[
+        html.Div(className="left-section", children=[
+            html.Div(className="input-container lambda-controls", children=[
                 html.Button('Back', id='back', className="button"),
                 dcc.Input(id='lambdaex', type='text',
-                          placeholder='Enter expression...', className="text-input"),
-                html.Button('Submit', id='submit', className="button"),
+                          placeholder='Enter expression...', className="query-input query-input--inline"),
+                html.Button('Submit', id='submit', className="button button--submit"),
                 html.Button('Reset', id='reset', className="button"),
                 dcc.ConfirmDialog(id='parseerror', message='Parse Error!'),
             ]),
-            cyto.Cytoscape(
-                id='cytoscape-graph',
-                layout={'name': 'preset'},
-                style={'width': '100%', 'height': '600px'},
-                elements=[],
-                stylesheet=lambda_cytoscape_stylesheet,
-                userZoomingEnabled=True,
-                userPanningEnabled=True
-            ),
+            html.Div(className="tree-table-container", children=[
+                cyto.Cytoscape(
+                    id='cytoscape-graph',
+                    className='workspace-graph',
+                    style={},
+                    layout={'name': 'preset'},
+                    elements=[],
+                    stylesheet=lambda_cytoscape_stylesheet,
+                    userZoomingEnabled=True,
+                    userPanningEnabled=True
+                ),
+            ]),
             html.P(id='stringtree', className="string-output")
         ]),
-        html.Div(className="divider", id="divider"),
-        html.Div(className="lambda-right-section", children=[
-            html.Div(id="documentation-placeholder", children=[
+        html.Div(className="divider", id="divider",
+                 title="Drag to resize workspace and sidebar. Arrow keys also resize.",
+                 **{'aria-label': 'Resize workspace and sidebar'}),
+        html.Div(className="right-section", children=[
+            html.Div(id="documentation-placeholder", className="documentation-links", children=[
                 html.Button("Documentation", id="open-docs",
                             n_clicks=0, className="modal-trigger"),
                 html.Button("Examples", id="open-queries",
@@ -144,7 +149,7 @@ layout = html.Div([
     ]),
     html.Div(id="modal-docs", className="modal", style={"display": "none"}, children=[
         html.Div(className="modal-content", children=[
-            html.Div(id="doc-close-container", children=[
+            html.Div(id="doc-close-container", className="modal-actions", children=[
                 html.Button("Close", id="close-docs-btn")
             ]),
             html.Div(id="docs-body", className="markdown-content")
@@ -152,13 +157,13 @@ layout = html.Div([
     ]),
     html.Div(id="modal-queries", className="modal", style={"display": "none"}, children=[
         html.Div(className="modal-content", children=[
-            html.Div(id="query-close-container", children=[
+            html.Div(id="query-close-container", className="modal-actions", children=[
                 html.Button("Close", id="close-queries-btn")
             ]),
             html.Div(id="queries-body", className="markdown-content")
         ])
     ])
-])
+], className='tool-workspace lambda-workspace')
 
 
 @callback(
@@ -201,7 +206,6 @@ def toggle_queries_modal(open_clicks, close_clicks):
                         code,
                         className='query-block',
                         id={'type': 'query-block', 'index': index},
-                        style={'cursor': 'pointer'}
                     )
                 )
                 index += 1

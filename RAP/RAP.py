@@ -45,13 +45,13 @@ class RAPParser:
     t_ignore = ' \t'
 
     def t_STRING(self, t):
-        r"'[^']*'"
-        t.value = t.value.strip()[1:-1]
+        r"'(?:[^']|'')*'"
+        t.value = t.value[1:-1].replace("''", "'")
         t.type = 'STRING'
         return t
 
     def t_NUMBER(self, t):
-        r'[-+]?[1-9][0-9]*(\.([0-9]+)?)?'
+        r'[-+]?[0-9]+(?:\.[0-9]+)?'
         t.type = 'NUMBER'
         return t
 
@@ -1035,6 +1035,10 @@ def generateSQL(tree, db):
             op = condition[2]
             left_type = condition[0]
             right_type = condition[3]
+            if left_type == 'str':
+                c1 = c1.replace("'", "''")
+            if right_type == 'str':
+                c4 = c4.replace("'", "''")
 
             # Case-insensitive string comparison for ALL operators if either side is string or column
             if (left_type == 'col' or left_type == 'str') and (right_type == 'col' or right_type == 'str'):
@@ -1075,6 +1079,8 @@ def generateSQL(tree, db):
 
         left_alias = tree.get_left_child().get_relation_name()
         right_alias = tree.get_right_child().get_relation_name()
+        if right_alias == left_alias:
+            right_alias += "_RIGHT"
 
         left_columns = tree.get_left_child().get_columns(
         ) if left_is_aggregate else tree.get_left_child().get_attributes()

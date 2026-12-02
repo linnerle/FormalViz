@@ -1,6 +1,5 @@
 import dash
-from dash import Dash, html, dcc, Input, Output, clientside_callback
-import os
+from dash import Dash, html, dcc, Input, Output
 from argparse import ArgumentParser
 
 app = Dash(
@@ -8,25 +7,48 @@ app = Dash(
     use_pages=True
 )
 
-page_options = [
-    {"label": p["name"], "value": p["relative_path"]}
-    for p in sorted(dash.page_registry.values(), key=lambda x: x["order"])
+NAV_ITEMS = [
+    ('nav-home', '/', 'app-brand'),
+    ('nav-drc', '/drc', 'app-nav-link'),
+    ('nav-dlog', '/datalog', 'app-nav-link'),
+    ('nav-ra', '/raviz', 'app-nav-link'),
+    ('nav-lambda', '/lambda', 'app-nav-link app-nav-lambda'),
 ]
 
 
 app.layout = html.Div([
     dcc.Location(id="url"),
 
-    html.Div(className="header", children=[
-        html.H1(
-            dcc.Dropdown(
-                id="page-dropdown",
-                options=page_options,
-                clearable=False,
-                value=page_options[0]['value'] if page_options else "/",
-                className="dropdown-header"
-            )
-        )
+    html.Header(className="header", children=[
+        html.Nav([
+            html.A([
+                html.Span("FV", className='app-brand-mark', **{'aria-hidden': 'true'}),
+                html.Span("FormalViz"),
+            ], href='/', id='nav-home', className='app-brand',
+               **{'aria-label': 'FormalViz home'}),
+            html.Div([
+                html.Div([
+                    html.Span("Database query pipeline", className='app-nav-label'),
+                    html.Div([
+                        html.A("DRC", href='/drc', id='nav-drc', className='app-nav-link',
+                               title='Domain Relational Calculus'),
+                        html.Span("→", className='app-nav-arrow', **{'aria-hidden': 'true'}),
+                        html.A("DLOG", href='/datalog', id='nav-dlog', className='app-nav-link',
+                               title='Datalog'),
+                        html.Span("→", className='app-nav-arrow', **{'aria-hidden': 'true'}),
+                        html.A("RA", href='/raviz', id='nav-ra', className='app-nav-link',
+                               title='Relational Algebra'),
+                    ], className='app-nav-links'),
+                ], id='nav-database-group', className='app-nav-group', role='group',
+                   **{'aria-label': 'Database query pipeline'}),
+                html.Div([
+                    html.Span("Standalone workspace", className='app-nav-label'),
+                    html.A("Lambda Calculus", href='/lambda', id='nav-lambda',
+                           className='app-nav-link app-nav-lambda'),
+                ], id='nav-lambda-group', className='app-nav-group app-nav-separate',
+                   role='group', **{'aria-label': 'Standalone workspace'}),
+            ], className='app-nav-tools'),
+        ], className='app-navigation', **{'aria-label': 'Main navigation'}),
     ]),
 
     dash.page_container
@@ -34,26 +56,16 @@ app.layout = html.Div([
 
 
 @app.callback(
-    Output("page-dropdown", "value"),
+    [Output(nav_id, prop) for nav_id, _, _ in NAV_ITEMS
+     for prop in ('className', 'aria-current')],
     Input("url", "pathname"),
 )
-def sync_dropdown(pathname):
-    return pathname
-
-
-clientside_callback(
-    """
-    function(drop_value) {
-        if (drop_value && drop_value !== window.location.pathname) {
-            window.location.href = drop_value;
-        }
-        return window.dash_clientside.no_update;
-    }
-    """,
-    Output('page-dropdown', 'id'),
-    Input('page-dropdown', 'value'),
-    prevent_initial_call=True
-)
+def sync_navigation(pathname):
+    return [
+        value for _, route, base_class in NAV_ITEMS
+        for value in (base_class + (' is-active' if pathname == route else ''),
+                      'page' if pathname == route else None)
+    ]
 
 
 if __name__ == "__main__":

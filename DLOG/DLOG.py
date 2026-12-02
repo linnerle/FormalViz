@@ -1,7 +1,7 @@
 import sys
 from DLOG.DLOGParser import DLOGParser
 from DLOG.SQLite3 import *
-from RAP.RAP import Node, semantic_checks as ra_semantic_checks, set_temp_table_names, generateSQL
+from RAP.RAP import Node, RAPParser, semantic_checks as ra_semantic_checks, set_temp_table_names, generateSQL
 
 dlog_parser = DLOGParser()
 
@@ -150,6 +150,23 @@ def semantic_checks(db, pred_dict):
         for body in bodies:
             if len(args) != idb_arities[pred]:
                 return f"SEMANTIC ERROR: IDB predicate '{pred}' has inconsistent arity"
+            positive_vars = {
+                term[1] for sign, atom in body if sign == 'pos' and atom[0] == 'regular'
+                for term in atom[2] if term[0] == 'var' and term[1] != '_'
+            }
+            required_vars = {arg[1] for arg in args if arg[0] == 'var'}
+            for sign, atom in body:
+                if atom[0] == 'regular':
+                    arity = idb_arities[atom[1]] if atom[1] in idb_preds else len(db.getAttributes(atom[1]))
+                    if len(atom[2]) != arity:
+                        return f"SEMANTIC ERROR: Arity mismatch for predicate '{atom[1]}'"
+                    if sign == 'neg':
+                        required_vars.update(t[1] for t in atom[2] if t[0] == 'var' and t[1] != '_')
+                else:
+                    required_vars.update(t[1] for t in (atom[1], atom[3]) if t[0] == 'var')
+            unbound = required_vars - positive_vars
+            if unbound:
+                return f"SAFETY ERROR: Variables must occur in a positive predicate: {sorted(unbound)}"
 
     # Type checks
     for head, (args, bodies) in pred_dict.items():
@@ -188,6 +205,139 @@ def semantic_checks(db, pred_dict):
     return "OK"
 
 
+def _is_distinct(tree):
+    kind = tree.get_node_type()
+    if kind in ('project', 'union'):
+        return True
+    if kind in ('rename', 'select', 'minus', 'intersect'):
+        return _is_distinct(tree.get_left_child())
+    return False
+
+
+def _readable_ra_columns(columns):
+    reserved = {word.upper() for word in RAPParser.reserved} | {'SUM', 'AVG', 'COUNT', 'MIN', 'MAX'}
+    return all(
+        column and column.isascii() and column[0].isalpha()
+        and column.replace('_', '').isalnum() and column not in reserved
+        for column in columns
+    )
+
+
+def _optimize_ra(tree, db):
+    """Apply schema-preserving rewrites to translated, non-aggregate RA."""
+    for get_child, set_child in (
+        (tree.get_left_child, tree.set_left_child),
+        (tree.get_right_child, tree.set_right_child),
+    ):
+        child = get_child()
+        if child is not None:
+            set_child(_optimize_ra(child, db))
+    status = ra_semantic_checks(tree, db)
+    if status != "OK":
+        raise ValueError(f"RA optimization check failed: {status}")
+    kind = tree.get_node_type()
+    left = tree.get_left_child()
+    right = tree.get_right_child()
+
+    def renamed(child, columns):
+        node = Node('rename', child, None)
+        node.set_columns(columns)
+        return _optimize_ra(node, db)
+
+    if kind == 'rename':
+        if tree.get_columns() == left.get_attributes():
+            return left
+        if left.get_node_type() == 'rename':
+            return renamed(left.get_left_child(), tree.get_columns())
+    elif kind == 'project':
+        if left.get_node_type() == 'project':
+            tree.set_left_child(left.get_left_child())
+            return _optimize_ra(tree, db)
+        if tree.get_columns() == left.get_attributes() and _is_distinct(left):
+            return left
+        if left.get_node_type() == 'rename':
+            source = left.get_left_child()
+            columns = [source.get_attributes()[left.get_columns().index(column)]
+                       for column in tree.get_columns()]
+            if not _readable_ra_columns(columns):
+                return tree
+            projected = Node('project', source, None)
+            projected.set_columns(columns)
+            return renamed(projected, tree.get_columns())
+    elif kind == 'select':
+        if left.get_node_type() == 'select':
+            tree.set_conditions(left.get_conditions() + tree.get_conditions())
+            tree.set_left_child(left.get_left_child())
+            return _optimize_ra(tree, db)
+        if left.get_node_type() == 'rename':
+            source = left.get_left_child()
+            mapping = dict(zip(left.get_columns(), source.get_attributes()))
+            conditions = [list(condition) for condition in tree.get_conditions()]
+            for condition in conditions:
+                for datatype, operand in ((0, 1), (3, 4)):
+                    if condition[datatype] == 'col':
+                        condition[operand] = mapping[condition[operand]]
+            if not _readable_ra_columns(
+                condition[operand] for condition in conditions
+                for datatype, operand in ((0, 1), (3, 4)) if condition[datatype] == 'col'
+            ):
+                return tree
+            selected = Node('select', source, None)
+            selected.set_conditions(conditions)
+            return renamed(selected, tree.get_attributes())
+    elif kind in ('minus', 'union', 'intersect'):
+        # Set operands are compared positionally; right-side labels are local.
+        original_columns = tree.get_attributes()
+        changed = False
+        while right.get_node_type() == 'rename' or (
+            right.get_node_type() == 'project'
+            and right.get_columns() == right.get_left_child().get_attributes()
+        ):
+            right = right.get_left_child()
+            changed = True
+        if left.get_node_type() == 'rename':
+            combined = Node(kind, left.get_left_child(), right)
+            return renamed(combined, original_columns)
+        if changed:
+            tree.set_right_child(right)
+            return _optimize_ra(tree, db)
+    elif kind == 'join' and any(child.get_node_type() == 'rename' for child in (left, right)):
+        sources = [child.get_left_child() if child.get_node_type() == 'rename' else child
+                   for child in (left, right)]
+        mapping = {}
+        used = set()
+        for child in (left, right):
+            source = child.get_left_child() if child.get_node_type() == 'rename' else child
+            for original, alias in zip(source.get_attributes(), child.get_attributes()):
+                if alias not in mapping:
+                    column = original
+                    while column in used:
+                        column += '_'
+                    mapping[alias] = column
+                    used.add(column)
+        if not _readable_ra_columns(mapping.values()):
+            return tree
+        child_columns = [[mapping[column] for column in child.get_attributes()]
+                         for child in (left, right)]
+        new_renames = sum(columns != source.get_attributes()
+                          for columns, source in zip(child_columns, sources))
+        old_renames = sum(child.get_node_type() == 'rename' for child in (left, right))
+        # Preserve the equality pattern of join keys, and move renames upward
+        # only when at least one child rename can disappear.
+        if new_renames < old_renames:
+            children = []
+            for source, columns in zip(sources, child_columns):
+                if columns != source.get_attributes():
+                    child = Node('rename', source, None)
+                    child.set_columns(columns)
+                    children.append(child)
+                else:
+                    children.append(source)
+            joined = Node('join', children[0], children[1])
+            return renamed(joined, tree.get_attributes())
+    return tree
+
+
 def generate_ra(pred, pred_dict, db=None, rules=None, specific_args=None):
     """
     Convert a DLOG predicate to a Relational Algebra tree.
@@ -217,42 +367,27 @@ def generate_ra(pred, pred_dict, db=None, rules=None, specific_args=None):
     # IDB predicate - build RA tree from rules
     args, bodies = pred_dict[pred]
 
-    # --- New logic: always project at the end, matching head variables (excluding '_'), with correct renaming ---
-    # Build the body/union tree(s)
-    if len(bodies) == 1:
-        ra_tree = convert_body_to_ra(bodies[0], pred_dict, db)
-    else:
-        rule_trees = [convert_body_to_ra(
-            body, pred_dict, db) for body in bodies]
-        ra_tree = rule_trees[0]
-        for tree in rule_trees[1:]:
-            ra_tree = Node("union", ra_tree, tree)
-
-    # Prepare the final projection: only variables from head, in order, excluding '_', and with correct names
-    head_vars = []
-    head_renames = []
-    for arg in args:
-        if arg[0] == 'var' and arg[1] != '_':
-            head_vars.append(arg[1].upper())
-            head_renames.append(arg[1])
-    # If there are any head variables, project and rename
-    if head_vars:
-        # Get all current attributes from the tree (in order)
-        all_current_vars = collect_variables_from_tree(ra_tree)
-        # Build mapping from current attributes to head variable names (if needed)
-        # If the current attributes are not in the same order or names as head_vars, project and rename
-        if all_current_vars != head_vars:
-            project_node = Node("project", ra_tree, None)
+    head_vars = [arg[1].upper() for arg in args if arg[0] == 'var' and arg[1] != '_']
+    rule_trees = []
+    for body in bodies:
+        body_tree = convert_body_to_ra(body, pred_dict, db)
+        # UNION is positional: project each rule before combining its tuples.
+        if head_vars:
+            project_node = Node("project", body_tree, None)
             project_node.set_columns(head_vars)
-            ra_tree = project_node
-
-    # Set temporary table names
-    set_temp_table_names(ra_tree)
+            body_tree = project_node
+        rule_trees.append(body_tree)
+    ra_tree = rule_trees[0]
+    for tree in rule_trees[1:]:
+        ra_tree = Node("union", ra_tree, tree)
 
     # Perform semantic checks
     status = ra_semantic_checks(ra_tree, db)
     if status != "OK":
         raise ValueError(f"RA semantic check failed: {status}")
+
+    ra_tree = _optimize_ra(ra_tree, db)
+    set_temp_table_names(ra_tree)
 
     # Validate that we can generate SQL from the RA tree
     try:
@@ -270,51 +405,11 @@ def convert_body_to_ra(body, pred_dict, db):
     positive_literals = []
     negative_literals = []
     comparison_literals = []
-
-    # Helper to check if a tree is a project node with the given columns
-    def is_project_with_columns(tree, target_cols):
-        # Returns True if tree is a project node with exactly the target columns (order matters)
-        return (
-            tree is not None and
-            hasattr(tree, 'get_node_type') and
-            tree.get_node_type() == 'project' and
-            tree.get_columns() == target_cols
-        )
-
-    def project_if_needed(tree, target_cols):
-        # Recursively unwrap nested project nodes with the same set of columns (order-insensitive)
-        def columns_set(cols):
-            return set(cols) if cols is not None else set()
-        while (
-            tree is not None and
-            hasattr(tree, 'get_node_type') and
-            tree.get_node_type() == 'project' and
-            columns_set(tree.get_columns()) == columns_set(target_cols) and
-            hasattr(tree, 'get_left_child') and
-            tree.get_left_child() is not None and
-            hasattr(tree.get_left_child(), 'get_node_type') and
-            tree.get_left_child().get_node_type() == 'project' and
-            columns_set(tree.get_left_child().get_columns()
-                        ) == columns_set(target_cols)
-        ):
-            tree = tree.get_left_child()
-        # If the columns match in set and order, return as is
-        if is_project_with_columns(tree, target_cols):
-            return tree
-        # If the columns match as a set but not order, re-project to correct order
-        if (
-            tree is not None and
-            hasattr(tree, 'get_node_type') and
-            tree.get_node_type() == 'project' and
-            columns_set(tree.get_columns()) == columns_set(target_cols)
-        ):
-            return_node = Node("project", tree.get_left_child(), None)
-            return_node.set_columns(target_cols)
-            return return_node
-        # Otherwise, add a new project node
-        return_node = Node("project", tree, None)
-        return_node.set_columns(target_cols)
-        return return_node
+    body_variables = {
+        term[1].upper() for _, atom in body
+        for term in (atom[2] if atom[0] == 'regular' else (atom[1], atom[3]))
+        if term[0] == 'var'
+    }
 
     # Separate different types of literals
     for lit in body:
@@ -349,7 +444,7 @@ def convert_body_to_ra(body, pred_dict, db):
 
         # Add rename operation to map database columns to DLOG variables
         relation_tree = add_rename_for_variables(
-            relation_tree, pred_name, args, db, i)
+            relation_tree, pred_name, args, db, i, body_variables)
 
         if ra_tree is None:
             ra_tree = relation_tree
@@ -377,51 +472,22 @@ def convert_body_to_ra(body, pred_dict, db):
         select_node.set_conditions(conditions)
         ra_tree = select_node
 
-    # Handle negative literals using MINUS operation
-    if negative_literals:
-        for neg_lit in negative_literals:
-            _, atom = neg_lit
-            pred_name = atom[1]
-            args = atom[2]
-
-            shared_vars = get_shared_variables_from_args(
-                positive_literals, neg_lit)
-            if shared_vars:
-                shared_vars_upper = [var.upper() for var in shared_vars]
-
-                # For multiple positive literals, always project the join to shared_vars before minus
-                pos_side = project_if_needed(ra_tree, shared_vars_upper)
-
-                # Build negative relation tree
-                if pred_name in pred_dict:
-                    neg_relation_tree = generate_ra(pred_name, pred_dict, db)
-                else:
-                    neg_relation_tree = Node("relation", None, None)
-                    neg_relation_tree.set_relation_name(pred_name)
-                neg_relation_tree = add_rename_for_variables(
-                    neg_relation_tree, pred_name, args, db, len(positive_literals))
-                neg_side = project_if_needed(
-                    neg_relation_tree, shared_vars_upper)
-
-                # Do minus to get shared_vars not in neg_side
-                minus_result = Node("minus", pos_side, neg_side)
-
-                # Determine required output attributes from the head of the rule
-                # Try to get them from the first positive literal (usually the main relation)
-                required_attrs = []
-                if positive_literals:
-                    required_attrs = [arg[1].upper(
-                    ) for arg in positive_literals[0][1][2] if arg[0] == 'var' and arg[1] != '_']
-                orig_vars = collect_variables_from_tree(ra_tree)
-
-                # If minus_result does not have all required output attributes, join back to original ra_tree
-                minus_attrs = collect_variables_from_tree(minus_result)
-                if not set(required_attrs).issubset(set(minus_attrs)):
-                    # Join original ra_tree to minus_result on shared_vars
-                    join_node = Node("join", ra_tree, minus_result)
-                    ra_tree = join_node
-                else:
-                    ra_tree = minus_result
+    # Subtract matching full tuples, not just their shared-variable projection.
+    for index, (_, atom) in enumerate(negative_literals, len(positive_literals)):
+        pred_name, args = atom[1], atom[2]
+        if pred_name in pred_dict:
+            negative_tree = generate_ra(pred_name, pred_dict, db)
+        else:
+            negative_tree = Node("relation", None, None)
+            negative_tree.set_relation_name(pred_name)
+        negative_tree = add_rename_for_variables(negative_tree, pred_name, args, db, index, body_variables)
+        status = ra_semantic_checks(ra_tree, db)
+        if status != "OK":
+            raise ValueError(status)
+        matches = Node("join", ra_tree, negative_tree)
+        projection = Node("project", matches, None)
+        projection.set_columns(ra_tree.get_attributes())
+        ra_tree = Node("minus", ra_tree, projection)
 
     return ra_tree
 
@@ -447,76 +513,75 @@ def get_shared_variables_from_args(positive_literals, negative_literal):
     return list(neg_vars.intersection(pos_vars))
 
 
-def add_rename_for_variables(relation_tree, pred_name, args, db, relation_index):
+def add_rename_for_variables(relation_tree, pred_name, args, db, relation_index, reserved_names=()):
     """Add rename operation to map database columns to DLOG variables."""
-    # Get the actual column names from the database
     if db.relationExists(pred_name):
         db_columns = db.getAttributes(pred_name)
     else:
-        # If it's an IDB predicate, we need to get its schema differently
-        # For now, assume the tree already has attributes set
-        if relation_tree.get_attributes():
-            db_columns = relation_tree.get_attributes()
-        else:
-            # Fallback: assume columns are numbered
-            db_columns = [f"col{i}" for i in range(len(args))]
+        db_columns = relation_tree.get_attributes()
+    if db_columns is None or len(db_columns) != len(args):
+        raise ValueError(f"Arity mismatch for predicate {pred_name}")
 
-    # Create mapping for variables and handle constants
+    if _readable_ra_columns(db_columns) and any(
+        datatype == 'var' and value != '_' for datatype, value in args
+    ):
+        variables = {}
+        conditions = []
+        for column, (datatype, value) in zip(db_columns, args):
+            if datatype == 'var' and value != '_':
+                variable = value.upper()
+                if variable in variables:
+                    conditions.append(['col', column, '=', 'col', variables[variable]])
+                else:
+                    variables[variable] = column
+            elif datatype in ('str', 'num'):
+                conditions.append(['col', column, '=', datatype, value])
+        if conditions:
+            selected = Node('select', relation_tree, None)
+            selected.set_conditions(conditions)
+            relation_tree = selected
+        if list(variables.values()) != db_columns:
+            projected = Node('project', relation_tree, None)
+            projected.set_columns(list(variables.values()))
+            relation_tree = projected
+        if list(variables) != list(variables.values()):
+            renamed = Node('rename', relation_tree, None)
+            renamed.set_columns(list(variables))
+            relation_tree = renamed
+        return relation_tree
+
+    reserved = set(db_columns) | set(reserved_names) | {a[1].upper() for a in args if a[0] == 'var'}
     rename_columns = []
-    selections_needed = []
-
-    for i, arg in enumerate(args):
-        if i < len(db_columns):
-            if arg[0] == 'var' and arg[1] != '_':
-                # Map non-underscore variables to their names
-                rename_columns.append(arg[1].upper())
-            elif arg[0] == 'var' and arg[1] == '_':
-                # Keep original column name for underscore variables
-                rename_columns.append(db_columns[i])
-            elif arg[0] == 'str':
-                # For string constants, keep original column and add selection
-                rename_columns.append(db_columns[i])
-                selections_needed.append((db_columns[i], '=', arg[1], 'str'))
-            elif arg[0] == 'num':
-                # For numeric constants, keep original column and add selection
-                rename_columns.append(db_columns[i])
-                selections_needed.append((db_columns[i], '=', arg[1], 'num'))
-            else:
-                # Default case
-                rename_columns.append(db_columns[i])
+    conditions = []
+    variables = []
+    for i, (datatype, value) in enumerate(args):
+        if datatype == 'var' and value != '_' and value.upper() not in variables:
+            column = value.upper()
+            variables.append(column)
         else:
-            rename_columns.append(f"col_{i}")
+            column = f"{pred_name.upper()}_{db_columns[i]}_{relation_index + 1}"
+            while column in reserved:
+                column += '_'
+            reserved.add(column)
+            if datatype == 'var' and value != '_':
+                conditions.append(['col', column, '=', 'col', value.upper()])
+            elif datatype in ('str', 'num'):
+                conditions.append(['col', column, '=', datatype, value])
+        rename_columns.append(column)
 
-    # Add rename node if there are any renamings needed
-    rename_needed = any(rename_columns[i] != db_columns[i] for i in range(
-        min(len(rename_columns), len(db_columns))))
-
-    if rename_needed:
+    if rename_columns != db_columns:
         rename_node = Node("rename", relation_tree, None)
         rename_node.set_columns(rename_columns)
         relation_tree = rename_node
 
-    # Add selection for constants
-    if selections_needed:
-        conditions = []
-        for col_name, op, value, value_type in selections_needed:
-            condition = ['col', col_name, op, value_type, value]
-            conditions.append(condition)
-
+    if conditions:
         select_node = Node("select", relation_tree, None)
         select_node.set_conditions(conditions)
         relation_tree = select_node
 
-    # Project only non-underscore variables
-    non_underscore_vars = []
-    for i, arg in enumerate(args):
-        if arg[0] == 'var' and arg[1] != '_' and i < len(rename_columns):
-            non_underscore_vars.append(rename_columns[i])
-
-    if non_underscore_vars and len(non_underscore_vars) < len(rename_columns):
-        # Only project if we're filtering out some columns
+    if variables and variables != rename_columns:
         project_node = Node("project", relation_tree, None)
-        project_node.set_columns(non_underscore_vars)
+        project_node.set_columns(variables)
         relation_tree = project_node
 
     return relation_tree
@@ -650,11 +715,10 @@ def node_to_string(node, indent=0):
         conditions = []
         for cond in node.get_conditions():
             if len(cond) >= 5:
-                _, left_val, op, _, right_val = cond[:5]
-                if isinstance(right_val, str) and not right_val.replace('.', '').isdigit():
-                    conditions.append(f"{left_val}{op}'{right_val}'")
-                else:
-                    conditions.append(f"{left_val}{op}{right_val}")
+                left_type, left_val, op, right_type, right_val = cond[:5]
+                left = format_sql_value((left_type, left_val))
+                right = format_sql_value((right_type, right_val))
+                conditions.append(f"{left}{op}{right}")
         condition_str = ' AND '.join(conditions)
         child_str = node_to_string(node.get_left_child(), indent + 1)
         if node.get_left_child() and node.get_left_child().get_node_type() in ["join", "union", "intersect", "minus", "times"]:
@@ -689,7 +753,7 @@ def format_sql_value(arg):
     if arg[0] == 'num':
         return str(arg[1])
     if arg[0] == 'str':
-        return f"'{arg[1]}'"
+        return "'" + arg[1].replace("'", "''") + "'"
     if arg[0] == 'var':
         return arg[1]
     return str(arg[1])

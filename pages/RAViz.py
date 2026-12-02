@@ -9,6 +9,10 @@ from dash.dependencies import Input, Output, State, ALL
 import dash_cytoscape as cyto
 from urllib import parse
 import traceback
+from ui_components import (
+    TREE_NODE_STYLE, TREE_EDGE_STYLE, TREE_SELECTED_STYLE,
+    RELATION_NODE_STYLE, tree_legend, fullscreen_classes,
+)
 
 cyto.load_extra_layouts()
 
@@ -167,47 +171,22 @@ cytoscape_stylesheet = [
     {
         'selector': 'node',
         'style': {
-            'label': 'data(label)',
-            'text-valign': 'center',
-            'text-halign': 'center',
-            'width': 200,
-            'height': 'label',
+            **TREE_NODE_STYLE,
             'font-size': '40px',
-            'text-wrap': 'wrap',
-            'text-max-width': 180,
-            'padding': '20px',
-            'text-justification': 'center',
-            'min-height': 60,
-            'background-color': '#6FB1FC',
-            'border-width': 3,
-            'border-color': '#0066CC',
-            'shape': 'round-rectangle',
-            'text-margin-y': 5
         }
     },
     {
         'selector': "node[node_type='relation']",
-        'style': {
-            'background-color': "#86B342",
-            'border-width': 3,
-            'border-color': "#476E23",
-            'shape': 'round-rectangle',
-        }
+        'style': RELATION_NODE_STYLE.copy()
     },
     {
         'selector': 'edge',
-        'style': {
-            'line-color': '#778899',
-            'width': 3,
-            'curve-style': 'bezier',
-        }
+        'style': TREE_EDGE_STYLE.copy()
     },
     {
         'selector': ':selected',
         'style': {
-            'border-width': 3,
-            'border-color': "#FF0019",
-            'border-style': 'solid',
+            **TREE_SELECTED_STYLE,
             'font-weight': 'bold',
         }
     }
@@ -216,47 +195,19 @@ cytoscape_stylesheet = [
 # ------------------ HTML ------------------
 
 
-legend = html.Div(
-    id="legend-container",
-    style={
-        'display': 'flex',
-        'flexDirection': 'row',
-        'alignItems': 'center',
-        'gap': '10px',
-        'margin': '5px 0 5px 0',
-        'padding': '8px',
-        'border': '0',
-        'borderRadius': '8px',
-        'width': 'fit-content',
-    },
-    children=[
-        html.Div([
-            html.Div(style={'width': '22px', 'height': '22px', 'backgroundColor': '#86B342',
-                                             'display': 'inline-block', 'borderRadius': '8px', 'marginRight': '8px', 'border': '2px solid #476E23'}),
-            html.Span('Relation', style={'verticalAlign': 'middle'})
-        ], style={'display': 'flex', 'alignItems': 'center'}),
-        html.Div([
-            html.Div(style={'width': '22px', 'height': '22px', 'backgroundColor': '#6FB1FC',
-                                             'display': 'inline-block', 'borderRadius': '8px', 'marginRight': '8px', 'border': '2px solid #0066CC'}),
-            html.Span('Operator', style={'verticalAlign': 'middle'})
-        ], style={'display': 'flex', 'alignItems': 'center'}),
-        html.Div([
-            html.Div(style={'width': '22px', 'height': '22px', 'backgroundColor': '#ffffff',
-                     'display': 'inline-block', 'borderRadius': '8px', 'marginRight': '8px', 'border': '2px solid #FF0019'}),
-            html.Span('Selected', style={'verticalAlign': 'middle'})
-        ], style={'display': 'flex', 'alignItems': 'center'}),
-    ]
-)
+legend = tree_legend("legend-container", [
+    ('relation', 'Relation'),
+    ('operator', 'Operator'),
+    ('selected', 'Selected'),
+])
 
 layout = html.Div([
     html.Div(id='page-content'),
-    dcc.Location(id='url', refresh=False),
+    dcc.Location(id='ra-location', refresh=False),
     dcc.Store(id='initial-load', data=False),
-    dcc.Store(id='url-db-store'),
-    dcc.Store(id='url-query-store'),
     dcc.Store(id='code-click', data=None),
     dcc.Store(id="reset-tap-data", data=0),
-    html.Div(id="app-container", children=[
+    html.Div(id="app-container", className="workspace-layout", children=[
         html.Div(id="left-section", className="left-section", children=[
                 html.Div(className="input-container", children=[
                     html.Div(className="header-dropdown-container", children=[
@@ -265,8 +216,11 @@ layout = html.Div([
                                      placeholder="Select a database"),
                     ]),
                     dcc.Textarea(id="query-input",
+                                 className="query-input query-input--algebra",
                                  placeholder="Enter relational algebra query"),
-                    html.Button("Submit", id="submit-btn"),
+                    html.Div(className="control-section", children=[
+                        html.Button("Submit", id="submit-btn", className="button button--submit"),
+                    ]),
                 ]),
 
             dcc.Store(id='tree-store'),
@@ -276,7 +230,7 @@ layout = html.Div([
             dcc.Store(id="next-clicks", data=0),
             dcc.Store(id="row-count", data=0),
 
-            html.Div(className="tree-table-container", style={"position": "relative"}, children=[
+            html.Div(className="tree-table-container", children=[
                 cyto.Cytoscape(
                     id='cytoscape-tree',
                     layout={
@@ -289,31 +243,29 @@ layout = html.Div([
                     },
                     elements=[],
                     stylesheet=cytoscape_stylesheet,
-                    style={'width': '100%', 'height': '100%'},
+                    className='workspace-graph',
+                    style={},
                 ),
                 html.Div(
                     id="fullscreen-checklist-overlay",
-                    style={
-                        "position": "absolute",
-                        "bottom": "10px",
-                        "left": "10px",
-                        "zIndex": 10000
-                    },
+                    className="fullscreen-control",
                     children=[
                         dcc.Checklist(
                             id="fullscreen-checklist",
                             options=[
                                 {'label': 'Fullscreen', 'value': 'fullscreen'}],
                             value=[],
-                            style={}
                         ),
                     ]
                 ),
-                html.Div(id="tree-table-divider", className="divider"),
+                html.Div(id="tree-table-divider", className="divider",
+                         title="Drag to resize tree and results. Arrow keys also resize.",
+                         **{'aria-label': 'Resize tree and results panels'}),
                 html.Div(
                     className="table-and-pagination",
                     children=[
                         html.Div(id="node-table-placeholder",
+                                 className="results-panel",
                                  children="Click node to see info"),
                         html.Div(
                             [
@@ -329,10 +281,12 @@ layout = html.Div([
                 ),
             ]),
         ]),
-        html.Div(id="divider", className="divider"),
+        html.Div(id="divider", className="divider",
+                 title="Drag to resize workspace and sidebar. Arrow keys also resize.",
+                 **{'aria-label': 'Resize workspace and sidebar'}),
 
         html.Div(id="right-section", className="right-section", children=[
-            html.Div(id="documentation-placeholder", children=[
+            html.Div(id="documentation-placeholder", className="documentation-links", children=[
                     html.Button("Documentation",
                                 id="installation-info-link", n_clicks=0, className="modal-trigger"),
                     html.Button("Examples",
@@ -342,12 +296,13 @@ layout = html.Div([
             html.Details(id="schema-container", open=True, children=[
                 html.Summary("Schema Information"),
                 html.Div(id="schema-info",
+                         className="schema-info",
                          children="Schema Info Placeholder")
             ])
         ]),
         html.Div(id="modal", className="modal", style={"display": "none"}, children=[
             html.Div(className="modal-content", children=[
-                    html.Div(id="button-container", children=[
+                    html.Div(id="button-container", className="modal-actions", children=[
                         html.Button("Close", id="close-modal-btn")
                     ]),
                 html.Div(id="modal-body", className="markdown-content"),
@@ -355,7 +310,7 @@ layout = html.Div([
         ]),
         html.Div(id="query-modal", className="modal", style={"display": "none"}, children=[
             html.Div(className="modal-content", children=[
-                    html.Div(id="query-button-container", children=[
+                    html.Div(id="query-button-container", className="modal-actions", children=[
                         html.Button("Close", id="close-query-modal-btn")
                     ]),
                 html.Div(id="query-modal-body",
@@ -364,20 +319,18 @@ layout = html.Div([
         ]),
     ]),
     html.Div(id='error-div')
-])
+], className='tool-workspace ra-workspace')
 # ------------------ Fullscreen Callback ------------------
 
 
 @callback(
-    Output('cytoscape-tree', 'style'),
+    Output('cytoscape-tree', 'className'),
+    Output('fullscreen-checklist-overlay', 'className'),
     [Input('fullscreen-checklist', 'value')],
     prevent_initial_call=False
 )
 def toggle_fullscreen(fullscreen_value):
-    if 'fullscreen' in fullscreen_value:
-        return {'position': 'fixed', 'top': 0, 'left': 0, 'width': '100vw', 'height': '100vh', 'zIndex': 9999, 'background': 'white'}
-    else:
-        return {'width': '100%', 'height': '100%'}
+    return fullscreen_classes(fullscreen_value)
 
 
 # ------------------ Callbacks ------------------
@@ -445,7 +398,6 @@ def toggle_query_modal(open_clicks, close_clicks, selected_db):
                         part.strip('`'),
                         className='query-block',
                         id={'type': 'query-block', 'index': element_index},
-                        style={'cursor': 'pointer'}
                     )
                 )
                 element_index += 1
@@ -469,24 +421,6 @@ def toggle_query_modal(open_clicks, close_clicks, selected_db):
 def update_db_header(selected_db):
     header = f"Database: {selected_db}" if selected_db else "No Database Selected"
     return header
-
-
-@callback(
-    Output('db-dropdown', 'value'),
-    Input('url-db-store', 'data'),
-    prevent_initial_call=True
-)
-def set_db_from_store(db):
-    return db
-
-
-@callback(
-    Output('query-input', 'value'),
-    Input('url-query-store', 'data'),
-    prevent_initial_call=True
-)
-def set_query_from_store(query):
-    return query
 
 
 @callback(
@@ -555,17 +489,17 @@ def display_schema_info(selected_db):
 
 
 @callback(
-    [Output('url-db-store', 'data'),
-     Output('url-query-store', 'data'),
+    [Output('db-dropdown', 'value'),
+     Output('query-input', 'value'),
      Output('initial-load', 'data')],
-    [Input('url', 'pathname')],
-    [State('url', 'search'),
-     State('initial-load', 'data')],
+    [Input('ra-location', 'pathname'),
+     Input('ra-location', 'search')],
+    [State('initial-load', 'data')],
     prevent_initial_call=True
 )
 def load_from_url(pathname, search, loaded):
     if loaded:
-        return None, None, True
+        return dash.no_update, dash.no_update, dash.no_update
 
     if pathname == '/raviz' and search:
         params = dict(parse.parse_qsl(search.lstrip('?')))
@@ -574,7 +508,7 @@ def load_from_url(pathname, search, loaded):
         if db and query:
             return db, query, True
 
-    return None, None, True
+    return dash.no_update, dash.no_update, True
 
 
 @callback(
@@ -588,7 +522,7 @@ def load_from_url(pathname, search, loaded):
      Output('row-count', 'data', allow_duplicate=True),
      Output('current-page', 'data', allow_duplicate=True),
      Output('reset-tap-data', 'data', allow_duplicate=True),
-     Output('url', 'search', allow_duplicate=True)],
+     Output('ra-location', 'search', allow_duplicate=True)],
     [Input('submit-btn', 'n_clicks'),
      Input('db-dropdown', 'value'),
      Input('initial-load', 'data')],

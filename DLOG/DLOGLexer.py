@@ -41,8 +41,8 @@ class DLOGLexer:
         return t
 
     def t_STRING(self, t):
-        r"'[^']*'"
-        t.value = t.value.strip()[1:-1]
+        r"'(?:[^']|'')*'"
+        t.value = t.value[1:-1].replace("''", "'")
         t.type = 'STRING'
         return t
 

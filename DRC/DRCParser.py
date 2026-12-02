@@ -1,5 +1,5 @@
 import ply.yacc as yacc
-from DRCLexer import DRCLexer
+from DRC.DRCLexer import DRCLexer
 
 
 class DRCParser:
@@ -7,10 +7,10 @@ class DRCParser:
         self.lexer = DRCLexer()
         self.lexer.build()
         self.tokens = self.lexer.tokens
-        self.parser = yacc.yacc(module=self)
+        self.parser = yacc.yacc(module=self, debug=False, write_tables=False)
 
     precedence = (('right', 'IMPLIES'),
-                  ('left', 'AND', 'OR'), ('right', 'NOTOP'),)
+                  ('left', 'OR'), ('left', 'AND'), ('right', 'NOTOP'),)
 
     def p_Query(self, p):
         'Query : LBRACE varList BAR formula RBRACE'

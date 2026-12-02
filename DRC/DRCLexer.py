@@ -38,14 +38,14 @@ class DRCLexer:
         return t
 
     def t_NUMBER(self, t):
-        r'[-+]?[0-9]+(\.([0-9]+)+)?'
-        t.value = float(t.value)
+        r'[-+]?[0-9]+(?:\.[0-9]+)?'
+        t.value = float(t.value) if '.' in t.value else int(t.value)
         t.type = 'NUMBER'
         return t
 
     def t_STRING(self, t):
-        r"'[^']*'"
-        t.value = t.value.strip()[1:-1]
+        r"'(?:[^']|'')*'"
+        t.value = t.value[1:-1].replace("''", "'")
         t.type = 'STRING'
         return t
 
@@ -53,8 +53,7 @@ class DRCLexer:
     t_ignore_COMMENT = r'\#.*'
 
     def t_error(self, t):
-        print("Illegal character '%s'" % t.value[0])
-        raise RuntimeError('LEXER ERROR')
+        raise ValueError(f"Illegal character {t.value[0]!r} at position {t.lexpos}")
 
     def build(self, **kwargs):
         self.lexer = lex.lex(module=self, **kwargs)

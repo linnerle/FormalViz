@@ -2,6 +2,7 @@ from dash import clientside_callback
 from DLOG.DLOG import generate_sql, generate_ra, ra_tree_to_string_with_semicolon
 import os
 import re
+from urllib.parse import parse_qs
 import dash
 from dash import html, dcc, callback, Output, Input, State, no_update
 import dash_cytoscape as cyto
@@ -15,6 +16,11 @@ from DLOG.DLOG import (
 )
 from DLOG.SQLite3 import SQLite3
 from DLOG.DLOGParser import DLOGParser
+from ui_components import (
+    TREE_NODE_STYLE, TREE_EDGE_STYLE, TREE_SELECTED_STYLE,
+    RELATION_NODE_STYLE, LOGIC_NODE_STYLE, NEGATION_NODE_STYLE,
+    tree_legend, fullscreen_classes,
+)
 
 cyto.load_extra_layouts()
 
@@ -43,126 +49,43 @@ def get_md_file_content(filename):
 dlog_cytoscape_stylesheet = [
     {
         'selector': 'node',
-        'style': {
-            'label': 'data(label)',
-            'text-valign': 'center',
-            'text-halign': 'center',
-            'width': 200,
-            'height': 'label',
-            'font-size': '30px',
-            'text-wrap': 'wrap',
-            'text-max-width': 180,
-            'padding': '20px',
-            'text-justification': 'center',
-            'min-height': 60,
-            'background-color': '#6FB1FC',
-            'border-width': 3,
-            'border-color': '#0066CC',
-            'shape': 'round-rectangle',
-            'text-margin-y': 5
-        }
+        'style': TREE_NODE_STYLE.copy()
     },
     {
         'selector': '.and-node',
-        'style': {
-            'background-color': '#FFFFFF',
-            'border-width': 2,
-            'border-color': '#0071CE',
-            'shape': 'ellipse',
-            'width': 40,
-            'height': 40,
-            'font-size': '18px',
-            'color': '#0071CE',
-            'font-weight': 'bold',
-            'text-outline-width': 0,
-            'text-valign': 'center',
-            'text-halign': 'center',
-            'text-margin-y': 0,
-            'z-index': 10
-        }
+        'style': LOGIC_NODE_STYLE.copy()
     },
     {
         'selector': '.or-node',
         'style': {
-            'background-color': '#FFFFFF',
-            'border-width': 2,
+            **LOGIC_NODE_STYLE,
             'border-color': "#FF9925",
-            'shape': 'ellipse',
             'width': 25,
             'height': 25,
-            'font-size': '18px',
             'color': "#C66E0A",
-            'font-weight': 'bold',
-            'text-outline-width': 0,
-            'text-valign': 'center',
-            'text-halign': 'center',
-            'text-margin-y': 0,
-            'z-index': 10
         }
     },
     {
         'selector': '.not-node',
-        'style': {
-            'background-color': '#ffffff',
-            'border-width': 2,
-            'border-color': '#C82333',
-            'shape': 'ellipse',
-            'width': 40,
-            'height': 40,
-            'font-size': '18px',
-            'color': '#C82333',
-            'font-weight': 'bold',
-            'text-outline-width': 0,
-            'text-valign': 'center',
-            'text-halign': 'center',
-            'text-margin-y': 0,
-            'z-index': 10
-        }
-    },
-    {
-        'selector': '.answer-node',
-        'style': {
-            'background-color': '#6FB1FC',
-            'border-width': 3,
-            'border-color': '#0066CC',
-            'shape': 'round-rectangle',
-            'text-margin-y': 5,
-            'font-size': '30px'
-        }
+        'style': NEGATION_NODE_STYLE.copy()
     },
     {
         'selector': '.idb-node',
         'style': {
-            'background-color': '#6FB1FC',
             'border-width': 2,
-            'border-color': '#0066CC',
-            'shape': 'round-rectangle',
-            'text-margin-y': 5
         }
     },
     {
-        'selector': '.edb-node',
+        'selector': '.edb-node, .comparison-node',
         'style': {
-            'background-color': '#86B342',
+            **RELATION_NODE_STYLE,
             'border-width': 2,
-            'border-color': '#476E23',
-            'shape': 'round-rectangle',
-        }
-    },
-    {
-        'selector': '.comparison-node',
-        'style': {
-            'background-color': '#86B342',
-            'border-width': 2,
-            'border-color': '#476E23',
-            'shape': 'round-rectangle',
         }
     },
     {
         'selector': 'edge',
         'style': {
-            'width': 3,
-            'line-color': '#778899',
+            **TREE_EDGE_STYLE,
             'curve-style': 'straight',
             'edge-text-rotation': 'autorotate'
         }
@@ -170,16 +93,19 @@ dlog_cytoscape_stylesheet = [
     {
         'selector': ':selected',
         'style': {
+            **TREE_SELECTED_STYLE,
             'border-width': 5,
-            'border-color': "#FF0019",
-            'border-style': 'solid',
         }
     }
 ]
 
 layout = html.Div([
+    dcc.Location(id='datalog-location', refresh=False),
     html.Div(id='page-content'),
     dcc.Store(id='datalog-parsed-data'),
+    dcc.Store(id='datalog-fullscreen-center'),
+    dcc.Store(id='datalog-layout-center'),
+    dcc.Store(id='datalog-selection-reset'),
     dcc.Store(id='datalog-code-click', data=None),
     dcc.Store(id="datalog-reset-tap-data", data=0),
     dcc.Store(id="datalog-current-page", data=0),
@@ -187,7 +113,7 @@ layout = html.Div([
     dcc.Store(id="datalog-next-clicks", data=0),
     dcc.Store(id="datalog-row-count", data=0),
     dcc.Store(id="datalog-highlighted-path", data=[]),
-    html.Div(id="app-container", children=[
+    html.Div(id="app-container", className="workspace-layout", children=[
         html.Div(id="left-section", className="left-section", children=[
             html.Div(className="input-container", children=[
                 html.Div(className="header-dropdown-container", children=[
@@ -201,17 +127,17 @@ layout = html.Div([
                 dcc.Textarea(
                     id="datalog-query-input",
                     placeholder="Enter Datalog query ending with $...",
-                    className="text-area-input-resizable"
+                    className="query-input"
                 ),
                 html.Div(className="control-section", children=[
                     html.Button("Submit", id="datalog-submit",
-                                className="button"),
+                                className="button button--submit"),
                     html.Button("Reset", id="datalog-reset",
                                 className="button"),
                 ]),
                 dcc.ConfirmDialog(id='datalog-error', message='Parse Error!'),
             ]),
-            html.Div(className="datalog-tree-table-container", style={"position": "relative"}, children=[
+            html.Div(className="tree-table-container", children=[
                 cyto.Cytoscape(
                     id='datalog-graph',
                     layout={
@@ -230,8 +156,6 @@ layout = html.Div([
                             'selector': 'edge',
                             'style': {
                                 'curve-style': 'bezier',
-                                'width': 3,
-                                'line-color': '#778899',
                                 'edge-text-rotation': 'autorotate'
                             }
                         },
@@ -247,27 +171,24 @@ layout = html.Div([
                     autoungrabify=False,
                     minZoom=0.3,
                     maxZoom=2.0,
-                    style={'width': '100%', 'height': '100%'},
+                    className='workspace-graph',
+                    style={},
                 ),
                 html.Div(
                     id="datalog-fullscreen-checklist-overlay",
-                    style={
-                        "position": "absolute",
-                        "bottom": "10px",
-                        "left": "10px",
-                        "zIndex": 10000
-                    },
+                    className="fullscreen-control",
                     children=[
                         dcc.Checklist(
                             id="datalog-fullscreen-checklist",
                             options=[
                                 {'label': 'Fullscreen', 'value': 'fullscreen'}],
                             value=[],
-                            style={}
                         ),
                     ]
                 ),
-                html.Div(id="datalog-tree-table-divider", className="divider"),
+                html.Div(id="datalog-tree-table-divider", className="divider",
+                         title="Drag to resize tree and results. Arrow keys also resize.",
+                         **{'aria-label': 'Resize tree and results panels'}),
                 html.Div(
                     className="table-and-pagination",
                     children=[
@@ -282,47 +203,20 @@ layout = html.Div([
                             ],
                             className="pagination-buttons"
                         ),
-                        html.Div(
-                            id="datalog-legend-container",
-                            style={
-                                'display': 'flex',
-                                'flexDirection': 'row',
-                                'alignItems': 'center',
-                                'gap': '10px',
-                                'margin': '5px 0 5px 0',
-                                'padding': '8px',
-                                'border': '0',
-                                'borderRadius': '8px',
-                                'width': 'fit-content',
-                            },
-                            children=[
-                                html.Div([
-                                    html.Div(style={'width': '22px', 'height': '22px', 'backgroundColor': '#6FB1FC',
-                                             'display': 'inline-block', 'borderRadius': '8px', 'marginRight': '8px', 'border': '2px solid #0066CC'}),
-                                    html.Span('IDB Predicate', style={
-                                              'verticalAlign': 'middle'})
-                                ], style={'display': 'flex', 'alignItems': 'center'}),
-                                html.Div([
-                                    html.Div(style={'width': '22px', 'height': '22px', 'backgroundColor': '#86B342',
-                                             'display': 'inline-block', 'borderRadius': '8px', 'marginRight': '8px', 'border': '2px solid #476E23'}),
-                                    html.Span('EDB Predicate', style={
-                                              'verticalAlign': 'middle'})
-                                ], style={'display': 'flex', 'alignItems': 'center'}),
-                                html.Div([
-                                    html.Div(style={'width': '22px', 'height': '22px', 'backgroundColor': '#ffffff',
-                                                    'display': 'inline-block', 'borderRadius': '8px', 'marginRight': '8px', 'border': '2px solid #FF0019'}),
-                                    html.Span('Selected', style={
-                                              'verticalAlign': 'middle'})
-                                ], style={'display': 'flex', 'alignItems': 'center'}),
-                            ]
-                        ),
+                        tree_legend("datalog-legend-container", [
+                            ('operator', 'IDB Predicate'),
+                            ('relation', 'EDB Predicate'),
+                            ('selected', 'Selected'),
+                        ]),
                     ]
                 )
             ]),
         ]),
-        html.Div(id="divider", className="divider"),
+        html.Div(id="divider", className="divider",
+                 title="Drag to resize workspace and sidebar. Arrow keys also resize.",
+                 **{'aria-label': 'Resize workspace and sidebar'}),
         html.Div(id="right-section", className="right-section", children=[
-            html.Div(id="documentation-placeholder", children=[
+            html.Div(id="documentation-placeholder", className="documentation-links", children=[
                 html.Button(
                     "Documentation",
                     id="datalog-open-docs",
@@ -339,13 +233,14 @@ layout = html.Div([
             html.Details(id="datalog-schema-container", open=True, children=[
                 html.Summary("Schema Information"),
                 html.Div(id="datalog-schema-info",
+                         className="schema-info",
                          children="Select a database to see schema")
             ])
         ]),
     ]),
     html.Div(id="datalog-modal-docs", className="modal", style={"display": "none"}, children=[
         html.Div(className="modal-content", children=[
-            html.Div(id="button-container", children=[
+            html.Div(id="button-container", className="modal-actions", children=[
                 html.Button("Close", id="datalog-close-docs-btn")
             ]),
             html.Div(id="datalog-docs-body", className="markdown-content")
@@ -353,7 +248,7 @@ layout = html.Div([
     ]),
     html.Div(id="datalog-modal-queries", className="modal", style={"display": "none"}, children=[
         html.Div(className="modal-content", children=[
-            html.Div(id="query-button-container", children=[
+            html.Div(id="query-button-container", className="modal-actions", children=[
                 html.Button("Close", id="datalog-close-queries-btn")
             ]),
             html.Div(id="datalog-queries-body", className="markdown-content")
@@ -361,7 +256,7 @@ layout = html.Div([
     ]),
     html.Div(id='datalog-error-div'),
     dcc.Store(id='current-ra-query'),
-])
+], className='tool-workspace datalog-workspace')
 
 
 @callback(
@@ -502,24 +397,13 @@ def show_node_data(node_data, current_page, reset_counter, submit_clicks, parsed
             return html.Div([
                 html.Div([
                     html.Button("Show SQL Query", id={'type': 'sql-toggle', 'index': node_id},
-                                n_clicks=0, className="button",
-                                style={"margin": "0 10px 10px 0", "fontSize": "12px"}),
-                    html.Button("Open query in RAViz", id="ra-open-btn",
-                                n_clicks=0, className="button",
-                                style={"margin": "0 0 10px 0", "fontSize": "12px"}),
+                                n_clicks=0, className="button button--compact"),
+                    html.Button("Open query in RAViz", id={'type': 'datalog-open-ra', 'index': node_id},
+                                n_clicks=0, className="button button--compact"),
                     html.Div(id={'type': 'sql-container', 'index': node_id},
                             style={"display": "none"}, children=[
-                        html.H4("Generated SQL Query:", style={
-                                "margin": "10px 0 10px 0"}),
-                        html.Pre(sql, style={
-                            "background": "#f5f5f5",
-                            "padding": "10px",
-                            "border": "1px solid #ddd",
-                            "border-radius": "4px",
-                            "font-size": "12px",
-                            "white-space": "pre-wrap",
-                            "margin": "0 0 15px 0"
-                        })
+                        html.H4("Generated SQL Query:", className="sql-heading"),
+                        html.Pre(sql, className="sql-query")
                     ])
                 ]),
                 html.P("No data found for this node.")
@@ -540,24 +424,14 @@ def show_node_data(node_data, current_page, reset_counter, submit_clicks, parsed
         return html.Div([
             html.Div([
                 html.Button("Show SQL Query", id={'type': 'sql-toggle', 'index': node_id},
-                            n_clicks=0, className="button",
-                            style={"margin": "0 10px 10px 0", "fontSize": "12px", "display": "none"}),
-                html.Button("Open query in RAViz", id="ra-open-btn",
-                            n_clicks=0, className="button",
-                            style={"margin": "0 0 10px 0", "fontSize": "12px"}),
+                            n_clicks=0, className="button button--compact",
+                            style={"display": "none"}),
+                html.Button("Open query in RAViz", id={'type': 'datalog-open-ra', 'index': node_id},
+                            n_clicks=0, className="button button--compact"),
                 html.Div(id={'type': 'sql-container', 'index': node_id},
                         style={"display": "none"}, children=[
-                    html.H4("Generated SQL Query:", style={
-                            "margin": "10px 0 10px 0"}),
-                    html.Pre(sql, style={
-                        "background": "#f5f5f5",
-                        "padding": "10px",
-                        "border": "1px solid #ddd",
-                        "border-radius": "4px",
-                        "font-size": "12px",
-                        "white-space": "pre-wrap",
-                        "margin": "0 0 15px 0"
-                    })
+                    html.H4("Generated SQL Query:", className="sql-heading"),
+                    html.Pre(sql, className="sql-query")
                 ])
             ]),
             html.P(f"Number of tuples: {total_rows}", className="tuple-count"),
@@ -725,20 +599,13 @@ clientside_callback(
 
 
 @callback(
-    Output('datalog-graph', 'style'),
+    Output('datalog-graph', 'className'),
+    Output('datalog-fullscreen-checklist-overlay', 'className'),
     [Input('datalog-fullscreen-checklist', 'value')],
     prevent_initial_call=False
 )
 def toggle_datalog_fullscreen(fullscreen_value):
-    import dash
-    ctx = dash.callback_context
-    # Center graph when entering fullscreen, matching RAViz
-    if 'fullscreen' in fullscreen_value:
-        # Center the graph using JS after style update
-        return {'position': 'fixed', 'top': 0, 'left': 0, 'width': '100vw', 'height': '100vh', 'zIndex': 9999, 'background': 'white'}
-    else:
-        # Restore shared layout with table-and-pagination
-        return {'width': '100%', 'height': '100%', 'flex': '3', 'minWidth': '0'}
+    return fullscreen_classes(fullscreen_value)
 
 
 clientside_callback(
@@ -751,7 +618,7 @@ clientside_callback(
         return window.dash_clientside.no_update;
     }
     ''',
-    Output('datalog-graph', 'data-fullscreen-center'),
+    Output('datalog-fullscreen-center', 'data'),
     [Input('datalog-fullscreen-checklist', 'value')],
     prevent_initial_call=True
 )
@@ -791,7 +658,7 @@ clientside_callback(
         return window.dash_clientside.no_update;
     }
     """,
-    Output('datalog-graph', 'className'),
+    Output('datalog-layout-center', 'data'),
     [Input('datalog-graph', 'elements')],
     prevent_initial_call=True
 )
@@ -895,9 +762,8 @@ def toggle_datalog_queries_modal(_, __):
                 content.append(
                     html.Pre(
                         code,
-                        className='datalog-query-block',
+                        className='query-block',
                         id={'type': 'datalog-query-block', 'index': index},
-                        style={'cursor': 'pointer'}
                     )
                 )
                 index += 1
@@ -1083,6 +949,27 @@ def find_path_to_facts(start_node, dgraph, pred_dict, graph_elements):
 #             })
 
 #     return base_stylesheet
+
+
+@callback(
+    Output('datalog-query-input', 'value', allow_duplicate=True),
+    Output('datalog-db-dropdown', 'value'),
+    Output('datalog-submit', 'n_clicks'),
+    Input('datalog-location', 'pathname'),
+    Input('datalog-location', 'search'),
+    State('datalog-submit', 'n_clicks'),
+    prevent_initial_call='initial_duplicate',
+)
+def load_datalog_from_url(pathname, search, submit_clicks):
+    if pathname != '/datalog' or not search:
+        return no_update, no_update, no_update
+    params = parse_qs(search.lstrip('?'))
+    query = params.get('query', [''])[0]
+    if not query:
+        return no_update, no_update, no_update
+    database = params.get('db', [''])[0]
+    available = {option['value'] for option in get_db_files()}
+    return query, database if database in available else None, (submit_clicks or 0) + 1
 
 
 def parse_datalog_query(query, db_path):
@@ -1624,15 +1511,15 @@ def toggle_ra_query(n_clicks_list, current_styles):
 clientside_callback(
     """
     function(n_clicks, ra_query, db) {
-        if (n_clicks && ra_query && db) {
+        if (n_clicks.some(Boolean) && ra_query && db) {
             const url = '/raviz?db=' + encodeURIComponent(db) + '&query=' + encodeURIComponent(ra_query);
             window.open(url, '_blank');
         }
-        return 0;
+        return n_clicks.map(() => 0);
     }
     """,
-    Output('ra-open-btn', 'n_clicks'),
-    Input('ra-open-btn', 'n_clicks'),
+    Output({'type': 'datalog-open-ra', 'index': dash.dependencies.ALL}, 'n_clicks'),
+    Input({'type': 'datalog-open-ra', 'index': dash.dependencies.ALL}, 'n_clicks'),
     State('current-ra-query', 'data'),
     State('datalog-db-dropdown', 'value'),
     prevent_initial_call=True
@@ -1651,7 +1538,7 @@ clientside_callback(
         return window.dash_clientside.no_update;
     }
     """,
-    Output('datalog-graph', 'data-reset'),
+    Output('datalog-selection-reset', 'data'),
     [Input('datalog-reset-tap-data', 'data'),
      Input('datalog-submit', 'n_clicks')],
     prevent_initial_call=True
