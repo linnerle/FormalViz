@@ -15,6 +15,10 @@ inside their panel without displacing pagination or the legend. Neutral dotted
 resize grips use the same slim gutter between tree/results and workspace/sidebar.
 Drag a grip, or focus it and use
 Left/Right arrows (Shift for larger steps); Home/End reach the panel size limits.
+Use the Query inputs (or Expression input) heading to collapse and reopen the
+input area without losing its contents, leaving more room for the tree and results.
+When the workspace is taller than the window, scroll the page to reach the
+query controls and the tree and results below them.
 
 ### Shared interface styling
 
@@ -141,8 +145,9 @@ RA and the original DRC formula tree are not rewritten.
 Execution follows RAP's existing case-insensitive string-selection behavior.
 The DRC interface at `/drc` submits to this same validated backend. It displays
 the expression tree, paginated results, inspectable standalone sub-expressions,
-and DLOG/RA translations. A compact results panel places the DLOG link above
-the table; additional translations and SQL are collapsed in the sidebar.
+and DLOG/RA translations. Translation links and SQL are in the sidebar rather
+than above the results; selected DRC and Datalog nodes have their own links.
+The RA sidebar shows SQL for the selected node.
 Translation links carry the database and expression into the selected
 visualizer. Click an example code block to insert its query into the DRC field.
 

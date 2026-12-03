@@ -2,7 +2,7 @@ from dash import clientside_callback
 from DLOG.DLOG import generate_sql, generate_ra, ra_tree_to_string_with_semicolon
 import os
 import re
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode
 import dash
 from dash import html, dcc, callback, Output, Input, State, no_update
 import dash_cytoscape as cyto
@@ -60,8 +60,6 @@ dlog_cytoscape_stylesheet = [
         'style': {
             **LOGIC_NODE_STYLE,
             'border-color': "#FF9925",
-            'width': 25,
-            'height': 25,
             'color': "#C66E0A",
         }
     },
@@ -115,7 +113,8 @@ layout = html.Div([
     dcc.Store(id="datalog-highlighted-path", data=[]),
     html.Div(id="app-container", className="workspace-layout", children=[
         html.Div(id="left-section", className="left-section", children=[
-            html.Div(className="input-container", children=[
+            html.Details(className="input-container", open=True, children=[
+                html.Summary("Query inputs"),
                 html.Div(className="header-dropdown-container", children=[
                     html.H3(id="datalog-db-name-header"),
                     dcc.Dropdown(
@@ -230,12 +229,16 @@ layout = html.Div([
                     className="modal-trigger"
                 ),
             ]),
-            html.Details(id="datalog-schema-container", open=True, children=[
+            html.Details(id="datalog-schema-container", className="sidebar-section", open=True, children=[
                 html.Summary("Schema Information"),
                 html.Div(id="datalog-schema-info",
                          className="schema-info",
                          children="Select a database to see schema")
-            ])
+            ]),
+            html.Details(className="sidebar-section", open=True, children=[
+                html.Summary("Translations and SQL"),
+                html.Div(id="datalog-translations", children="Select a tree node to see its translations."),
+            ]),
         ]),
     ]),
     html.Div(id="datalog-modal-docs", className="modal", style={"display": "none"}, children=[
@@ -255,35 +258,37 @@ layout = html.Div([
         ])
     ]),
     html.Div(id='datalog-error-div'),
-    dcc.Store(id='current-ra-query'),
 ], className='tool-workspace datalog-workspace')
 
 
 @callback(
     [Output('datalog-results-panel', 'children'),
      Output('datalog-row-count', 'data'),
-     Output('current-ra-query', 'data')],
+     Output('datalog-translations', 'children')],
     [Input('datalog-graph', 'tapNodeData'),
      Input('datalog-current-page', 'data'),
      Input('datalog-reset-tap-data', 'data'),
-     Input('datalog-submit', 'n_clicks')],
+     Input('datalog-submit', 'n_clicks'),
+     Input('datalog-db-dropdown', 'value')],
     [State('datalog-parsed-data', 'data'),
-     State('datalog-db-dropdown', 'value'),
      State('datalog-graph', 'elements')],
     prevent_initial_call=True
 )
-def show_node_data(node_data, current_page, reset_counter, submit_clicks, parsed_data, db_file, graph_elements):
+def show_node_data(node_data, current_page, reset_counter, submit_clicks, db_file, parsed_data, graph_elements):
     ctx = dash.callback_context
     if not ctx.triggered:
-        return "Click a node to see data.", 0
+        return "Click a node to see data.", 0, "Select a tree node to see its translations."
 
     # Check if this was triggered by a reset/submit action
     trigger_id = ctx.triggered[0]['prop_id'].split('.')[0]
-    if trigger_id in ['datalog-reset-tap-data', 'datalog-submit']:
-        return "Click a node to see data.", 0, ""
+    if trigger_id in ['datalog-reset-tap-data', 'datalog-submit', 'datalog-db-dropdown']:
+        return "Click a node to see data.", 0, "Select a tree node to see its translations."
 
     if not node_data or not parsed_data or not db_file:
-        return "Click a node to see data.", 0, ""
+        return "Click a node to see data.", 0, "Select a tree node to see its translations."
+
+    if parsed_data.get('database') != db_file:
+        return "Submit the query again for the selected database.", 0, "Select a tree node to see its translations."
 
     node_id = node_data['id']
     pred_name = node_data.get('predicate_name', '')
@@ -311,7 +316,7 @@ def show_node_data(node_data, current_page, reset_counter, submit_clicks, parsed
             html.P("This is an AND node.", style={"fontWeight": "bold"}),
             html.P("It represents that ALL connected predicates must be satisfied simultaneously for the rule to be true.",
                    style={"fontStyle": "italic"})
-        ]), 0, ""
+        ]), 0, "Translations are unavailable for this node."
 
     if node_type == 'or':
         return html.Div([
@@ -320,7 +325,7 @@ def show_node_data(node_data, current_page, reset_counter, submit_clicks, parsed
                    style={"fontStyle": "italic"}),
             html.P("Multiple rules with the same head predicate create different ways to derive the same result.",
                    style={"color": "#666"})
-        ]), 0, ""
+        ]), 0, "Translations are unavailable for this node."
 
     if node_type == 'not':
         return html.Div([
@@ -328,7 +333,7 @@ def show_node_data(node_data, current_page, reset_counter, submit_clicks, parsed
             html.P("It indicates that the connected predicate is negated in the rule.", style={
                    "fontStyle": "italic"}),
             html.P("The predicate must NOT be true for the rule to be satisfied.")
-        ]), 0, ""
+        ]), 0, "Translations are unavailable for this node."
 
     if node_type == 'comparison' or pred_name.startswith('comp_') or re.match(r'^[^ ]+ [<>=!]', pred_name):
         return html.Div([
@@ -340,7 +345,7 @@ def show_node_data(node_data, current_page, reset_counter, submit_clicks, parsed
                    "fontFamily": "monospace", "background": "#f5f5f5", "padding": "5px"}),
             html.P("This node doesn't contain data directly - it applies the condition to tuples from connected predicates.",
                    style={"color": "#666"})
-        ]), 0, ""
+        ]), 0, "Translations are unavailable for this node."
 
     if is_negated:
         return html.Div([
@@ -353,7 +358,7 @@ def show_node_data(node_data, current_page, reset_counter, submit_clicks, parsed
                    style={"fontStyle": "italic", "color": "#666"}),
             html.P("Therefore, no data or SQL query is displayed for negated predicates.",
                    style={"fontWeight": "bold", "color": "#E74C3C"})
-        ]), 0, ""
+        ]), 0, "Translations are unavailable for this node."
 
     try:
         db_path = os.path.join(DB_FOLDER, db_file)
@@ -393,21 +398,17 @@ def show_node_data(node_data, current_page, reset_counter, submit_clicks, parsed
         cur.close()
         db.close()
 
+        ra_query = ra_tree_to_string_with_semicolon(ra)
+        translations = html.Div([
+            html.Small(f"Selected node: {node_data['label']}", className="node-caption"),
+            html.A("Open selected node in RAViz",
+                   href='/raviz?' + urlencode({'db': db_file, 'query': ra_query}),
+                   target='_blank', rel='noopener noreferrer', className='button'),
+            html.Details([html.Summary("Relational algebra"), html.Pre(ra_query, className="sql-query")]),
+            html.Details([html.Summary("SQL"), html.Pre(sql, className="sql-query")]),
+        ])
         if not rows:
-            return html.Div([
-                html.Div([
-                    html.Button("Show SQL Query", id={'type': 'sql-toggle', 'index': node_id},
-                                n_clicks=0, className="button button--compact"),
-                    html.Button("Open query in RAViz", id={'type': 'datalog-open-ra', 'index': node_id},
-                                n_clicks=0, className="button button--compact"),
-                    html.Div(id={'type': 'sql-container', 'index': node_id},
-                            style={"display": "none"}, children=[
-                        html.H4("Generated SQL Query:", className="sql-heading"),
-                        html.Pre(sql, className="sql-query")
-                    ])
-                ]),
-                html.P("No data found for this node.")
-            ]), 0, ra_tree_to_string_with_semicolon(ra)
+            return html.P("No data found for this node."), 0, translations
 
         rows_per_page = 8
         total_rows = len(rows)
@@ -422,18 +423,6 @@ def show_node_data(node_data, current_page, reset_counter, submit_clicks, parsed
                       for row in visible_rows]
 
         return html.Div([
-            html.Div([
-                html.Button("Show SQL Query", id={'type': 'sql-toggle', 'index': node_id},
-                            n_clicks=0, className="button button--compact",
-                            style={"display": "none"}),
-                html.Button("Open query in RAViz", id={'type': 'datalog-open-ra', 'index': node_id},
-                            n_clicks=0, className="button button--compact"),
-                html.Div(id={'type': 'sql-container', 'index': node_id},
-                        style={"display": "none"}, children=[
-                    html.H4("Generated SQL Query:", className="sql-heading"),
-                    html.Pre(sql, className="sql-query")
-                ])
-            ]),
             html.P(f"Number of tuples: {total_rows}", className="tuple-count"),
             html.Table(
                 className='classic-table',
@@ -442,10 +431,10 @@ def show_node_data(node_data, current_page, reset_counter, submit_clicks, parsed
                     html.Tbody(table_body)
                 ]
             )
-        ]), total_rows, ra_tree_to_string_with_semicolon(ra)
+        ]), total_rows, translations
 
     except Exception as e:
-        return html.Div([html.P(f"Error: {str(e)}")]), 0, ""
+        return html.Div([html.P(f"Error: {str(e)}")]), 0, "Translations are unavailable for this node."
 
 
 @callback(
@@ -694,7 +683,7 @@ def display_datalog_schema_info(selected_db):
                     html.Summary(rname),
                     html.Table(className='classic-table', children=[
                         html.Thead(
-                            html.Tr([html.Th("Attribute"), html.Th("Data type")])),
+                            html.Tr([html.Th("Column"), html.Th("Type")])),
                         html.Tbody([html.Tr([html.Td(detail['attribute']), html.Td(
                             detail['domain'])]) for detail in details])
                     ])
@@ -996,7 +985,8 @@ def parse_datalog_query(query, db_path):
             'rules': rules,
             'pred_dict': pred_dict,
             'dgraph': dgraph,
-            'pred_list': pred_list
+            'pred_list': pred_list,
+            'database': db_path,
         }, "OK"
 
     except TypeError as e:
@@ -1416,52 +1406,6 @@ def process_datalog_query(_, __, query, db_file, reset_counter):
     return result, graph_elements, False, "", reset_counter + 1, [], no_update, "Click a node to see data.", 0
 
 
-# Toggle SQL query visibility
-@callback(
-    [Output({'type': 'sql-container', 'index': dash.dependencies.ALL}, 'style'),
-     Output({'type': 'sql-toggle', 'index': dash.dependencies.ALL}, 'children')],
-    [Input({'type': 'sql-toggle', 'index': dash.dependencies.ALL}, 'n_clicks')],
-    [State({'type': 'sql-container', 'index': dash.dependencies.ALL}, 'style')],
-    prevent_initial_call=True
-)
-def toggle_sql_query(n_clicks_list, current_styles):
-    ctx = dash.callback_context
-    if not ctx.triggered:
-        return no_update, no_update
-
-    # Find which button was clicked
-    triggered_prop = ctx.triggered[0]['prop_id']
-    if 'sql-toggle' not in triggered_prop:
-        return no_update, no_update
-
-    # Parse the triggered component to get the index
-    import json
-    triggered_id = json.loads(triggered_prop.split('.')[0])
-    clicked_index = triggered_id['index']
-
-    new_styles = []
-    new_button_texts = []
-
-    for i, (n_clicks, current_style) in enumerate(zip(n_clicks_list, current_styles)):
-        if n_clicks is None:
-            n_clicks = 0
-
-        # Check if this is the button that was clicked by comparing indices
-        # We need to match the pattern since we can't directly compare indices
-        if i < len(n_clicks_list):
-            if n_clicks > 0 and n_clicks % 2 == 1:  # Odd clicks = show
-                new_styles.append({"display": "block"})
-                new_button_texts.append("Hide SQL Query")
-            else:  # Even clicks (including 0) = hide
-                new_styles.append({"display": "none"})
-                new_button_texts.append("Show SQL Query")
-        else:
-            new_styles.append(current_style)
-            new_button_texts.append("Show SQL Query")
-
-    return new_styles, new_button_texts
-
-
 # Toggle RA query visibility
 @callback(
     [Output({'type': 'ra-container', 'index': dash.dependencies.ALL}, 'style'),
@@ -1506,24 +1450,6 @@ def toggle_ra_query(n_clicks_list, current_styles):
             new_button_texts.append("Show RA Query")
 
     return new_styles, new_button_texts
-
-
-clientside_callback(
-    """
-    function(n_clicks, ra_query, db) {
-        if (n_clicks.some(Boolean) && ra_query && db) {
-            const url = '/raviz?db=' + encodeURIComponent(db) + '&query=' + encodeURIComponent(ra_query);
-            window.open(url, '_blank');
-        }
-        return n_clicks.map(() => 0);
-    }
-    """,
-    Output({'type': 'datalog-open-ra', 'index': dash.dependencies.ALL}, 'n_clicks'),
-    Input({'type': 'datalog-open-ra', 'index': dash.dependencies.ALL}, 'n_clicks'),
-    State('current-ra-query', 'data'),
-    State('datalog-db-dropdown', 'value'),
-    prevent_initial_call=True
-)
 
 
 # Clear node selection when submit or reset is clicked

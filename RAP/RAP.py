@@ -1354,7 +1354,7 @@ def get_node_info_from_db(node_id, json_tree, db):
         sql_columns = [desc[0] for desc in c.description]
         columns = sql_columns
 
-        return {'columns': columns, 'rows': records}
+        return {'columns': columns, 'rows': records, 'sql': query}
 
     except Exception as e:
         return {'error': f"Error: {str(e)}"}

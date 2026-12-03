@@ -95,26 +95,6 @@ def json_to_cytoscape_elements(json_tree, parent_id=None, elements=None, node_co
             ]
             node_label += f"\nHAVING {' and '.join(having_info)}"
 
-    # Insert newlines into long labels for better wrapping
-    def insert_newlines(label, max_len=22):
-        words = label.split(' ')
-        lines = []
-        current = ''
-        for word in words:
-            if len(current) + len(word) + 1 > max_len:
-                lines.append(current)
-                current = word
-            else:
-                if current:
-                    current += ' '
-                current += word
-        if current:
-            lines.append(current)
-        return '\n'.join(lines)
-
-    node_label = '\n'.join([insert_newlines(line)
-                           for line in node_label.split('\n')])
-
     elements.append({
         'data': {
             'id': node_id,
@@ -172,7 +152,7 @@ cytoscape_stylesheet = [
         'selector': 'node',
         'style': {
             **TREE_NODE_STYLE,
-            'font-size': '40px',
+            'font-size': '46px',
         }
     },
     {
@@ -209,7 +189,8 @@ layout = html.Div([
     dcc.Store(id="reset-tap-data", data=0),
     html.Div(id="app-container", className="workspace-layout", children=[
         html.Div(id="left-section", className="left-section", children=[
-                html.Div(className="input-container", children=[
+                html.Details(className="input-container", open=True, children=[
+                    html.Summary("Query inputs"),
                     html.Div(className="header-dropdown-container", children=[
                         html.H3(id="db-name-header"),
                         dcc.Dropdown(id="db-dropdown", options=get_db_files(),
@@ -293,12 +274,16 @@ layout = html.Div([
                                 id="open-query-modal-btn", n_clicks=0, className="modal-trigger"),
 
             ]),
-            html.Details(id="schema-container", open=True, children=[
+            html.Details(id="schema-container", className="sidebar-section", open=True, children=[
                 html.Summary("Schema Information"),
                 html.Div(id="schema-info",
                          className="schema-info",
                          children="Schema Info Placeholder")
-            ])
+            ]),
+            html.Details(className="sidebar-section", open=True, children=[
+                html.Summary("Translations and SQL"),
+                html.Div(id="ra-translations", children="Select a tree node to see its SQL."),
+            ]),
         ]),
         html.Div(id="modal", className="modal", style={"display": "none"}, children=[
             html.Div(className="modal-content", children=[
@@ -475,7 +460,7 @@ def display_schema_info(selected_db):
                     html.Summary(rname),
                     html.Table(className='classic-table', children=[
                         html.Thead(
-                            html.Tr([html.Th("Attribute"), html.Th("Data type")])),
+                            html.Tr([html.Th("Column"), html.Th("Type")])),
                         html.Tbody([html.Tr([html.Td(detail['attribute']), html.Td(
                             detail['domain'])]) for detail in details])
                     ])
@@ -583,7 +568,8 @@ def reset_tap_node_data(reset_counter):
 
 @callback(
     [Output('node-table-placeholder', 'children', allow_duplicate=True),
-     Output('row-count', 'data')],
+     Output('row-count', 'data'),
+     Output('ra-translations', 'children')],
     [Input('cytoscape-tree', 'tapNodeData'),
      Input('db-dropdown', 'value'),
      Input('current-page', 'data'),
@@ -595,13 +581,13 @@ def display_node_info(node_data, selected_db, current_page, reset_counter, json_
     ctx = dash.callback_context
 
     if ctx.triggered and ctx.triggered[0]['prop_id'].startswith('db-dropdown'):
-        return "Click node to see info.", 0
+        return "Click node to see info.", 0, "Select a tree node to see its SQL."
 
     trigger = ctx.triggered[0]['prop_id'].split(
         '.')[0] if ctx.triggered else None
 
     if trigger == 'reset-tap-data':
-        return "Click node to see info.", 0
+        return "Click node to see info.", 0, "Select a tree node to see its SQL."
 
     if node_data:
         try:
@@ -613,11 +599,11 @@ def display_node_info(node_data, selected_db, current_page, reset_counter, json_
             db.close()
 
             if 'error' in node_info:
-                return html.Div([html.P(f"Error: {node_info['error']}")]), 0
+                return html.Div([html.P(f"Error: {node_info['error']}")]), 0, "SQL is unavailable for this node."
 
             rows_per_page = 8
             total_rows = len(node_info['rows'])
-            max_page = (total_rows - 1) // rows_per_page
+            max_page = max(0, (total_rows - 1) // rows_per_page)
 
             current_page = min(current_page, max_page)
             start_index = current_page * rows_per_page
@@ -641,12 +627,16 @@ def display_node_info(node_data, selected_db, current_page, reset_counter, json_
                 html.P(f"Number of tuples: {total_rows}",
                        className="tuple-count"),
                 result_table
-            ]), total_rows
+            ]), total_rows, html.Div([
+                html.Small(f"Selected node: {node_data['label']}", className="node-caption"),
+                html.Details([html.Summary("SQL"),
+                              html.Pre(node_info['sql'], className="sql-query")]),
+            ])
 
         except Exception as e:
-            return f"Error occurred: {str(e)}", 0
+            return f"Error occurred: {str(e)}", 0, "SQL is unavailable for this node."
 
-    return "Click node to see info.", 0
+    return "Click node to see info.", 0, "Select a tree node to see its SQL."
 
 
 @callback(

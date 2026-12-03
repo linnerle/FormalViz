@@ -15,7 +15,7 @@
     padding: 10px 20px;
     cursor: pointer;
     border-radius: 5px;
-    font-size: 14px;
+    font-size: 16px;
 }
 
 #close-docs-btn:hover, #close-queries-btn:hover {
@@ -25,11 +25,11 @@
 .markdown-content {
     line-height: 1.6;
     padding: 10px;
-    font-size: 16px;
+    font-size: 18px;
 }
 
 .markdown-content h1 {
-    font-size: 28px;
+    font-size: 32px;
     color: #0039a6;
     margin-bottom: 15px;
     border-bottom: 2px solid #e0e0e0;
@@ -37,12 +37,12 @@
 }
 
 .markdown-content h2 {
-    font-size: 24px;
+    font-size: 28px;
     margin-bottom: 12px;
 }
 
 .markdown-content h3 {
-    font-size: 20px;
+    font-size: 23px;
     margin-bottom: 10px;
 }
 
@@ -52,7 +52,7 @@
     padding: 2px 4px;
     border-radius: 4px;
     font-family: 'Courier New', Courier, monospace;
-    font-size: 15px;
+    font-size: 17px;
 }
 
 .markdown-content pre {

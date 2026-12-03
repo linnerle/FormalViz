@@ -88,7 +88,8 @@ layout = html.Div([
     dcc.Store(id="drc-current-page", data=0),
     html.Div(id="drc-app-container", className="workspace-layout", children=[
         html.Div(id="drc-left-section", className="left-section", children=[
-            html.Div(className="input-container", children=[
+            html.Details(className="input-container", open=True, children=[
+                html.Summary("Query inputs"),
                 html.Div(className="header-dropdown-container", children=[
                     html.H3(id="drc-db-name-header"),
                     dcc.Dropdown(
@@ -213,7 +214,7 @@ layout = html.Div([
                     className="modal-trigger"
                 ),
             ]),
-            html.Details(id="drc-schema-container", open=True, children=[
+            html.Details(id="drc-schema-container", className="sidebar-section", open=True, children=[
                 html.Summary("Schema Information"),
                 html.Div(id="drc-schema-info",
                          className="schema-info",
@@ -455,10 +456,6 @@ def render_drc_results(selection, page):
     page = max(0, min(page, last_page))
     start = page * PAGE_SIZE
     panel = html.Div([
-        html.A("Open query in DLOGViz", id='drc-open-dlog',
-               href='/datalog?' + urlencode({'db': os.path.basename(selection['database']),
-                                            'query': selection['dlog']}),
-               target='_blank', rel='noopener noreferrer', className='button button--compact'),
         html.Small(selection['title'], className='node-caption')
         if selection['title'] != "Query result" else None,
         html.P(f"Rows {start + 1}-{min(start + PAGE_SIZE, len(rows))} of {len(rows)}")
@@ -506,9 +503,18 @@ def show_drc_translations(result, selection):
     if not result:
         return []
     database = os.path.basename(result['database'])
-    selected_sql = selection['sql'] if selection and 'sql' in selection else result['sql']
+    selected_sql = selection.get('sql') if selection else result['sql']
+    selected_link = None
+    if selection and selection.get('title') != 'Query result' and 'dlog' in selection:
+        selected_link = html.A(
+            "Open selected node in DLOG", id='drc-open-dlog',
+            href='/datalog?' + urlencode({'db': os.path.basename(selection['database']),
+                                         'query': selection['dlog']}),
+            target='_blank', rel='noopener noreferrer', className='button',
+        )
     return html.Details([
         html.Summary("Translations and SQL"),
+        selected_link,
         html.A("Open full query in DLOG", id='drc-full-query-dlog',
                href='/datalog?' + urlencode({'db': database, 'query': result['dlog']}),
                target='_blank', rel='noopener noreferrer', className='button'),
@@ -517,8 +523,10 @@ def show_drc_translations(result, selection):
                target='_blank', rel='noopener noreferrer', className='button'),
         html.Details([html.Summary("DLOG"), html.Pre(result['dlog'], className='sql-query')]),
         html.Details([html.Summary("Relational algebra"), html.Pre(result['ra'], className='sql-query')]),
-        html.Details([html.Summary("SQL for selected result"), html.Pre(selected_sql, className='sql-query')]),
-    ])
+        html.Details([html.Summary("SQL for selected result"),
+                      html.Pre(selected_sql, className='sql-query') if selected_sql
+                      else html.P("SQL is unavailable for this node.")]),
+    ], className='sidebar-section', open=True)
 
 
 clientside_callback(
@@ -565,7 +573,7 @@ def display_drc_schema_info(selected_db):
                     html.Summary(rname),
                     html.Table(className='classic-table', children=[
                         html.Thead(
-                            html.Tr([html.Th("Attribute"), html.Th("Data type")])),
+                            html.Tr([html.Th("Column"), html.Th("Type")])),
                         html.Tbody([html.Tr([html.Td(detail['attribute']), html.Td(
                             detail['domain'])]) for detail in details])
                     ])

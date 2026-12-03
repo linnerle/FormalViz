@@ -113,13 +113,16 @@ layout = html.Div([
     dcc.Store(id='prevtrees'),
     html.Div(id="app-container", className="workspace-layout", children=[
         html.Div(className="left-section", children=[
-            html.Div(className="input-container lambda-controls", children=[
-                html.Button('Back', id='back', className="button"),
-                dcc.Input(id='lambdaex', type='text',
-                          placeholder='Enter expression...', className="query-input query-input--inline"),
-                html.Button('Submit', id='submit', className="button button--submit"),
-                html.Button('Reset', id='reset', className="button"),
-                dcc.ConfirmDialog(id='parseerror', message='Parse Error!'),
+            html.Details(className="input-container", open=True, children=[
+                html.Summary("Expression input"),
+                html.Div(className="lambda-controls", children=[
+                    html.Button('Back', id='back', className="button"),
+                    dcc.Input(id='lambdaex', type='text',
+                              placeholder='Enter expression...', className="query-input query-input--inline"),
+                    html.Button('Submit', id='submit', className="button button--submit"),
+                    html.Button('Reset', id='reset', className="button"),
+                    dcc.ConfirmDialog(id='parseerror', message='Parse Error!'),
+                ]),
             ]),
             html.Div(className="tree-table-container", children=[
                 cyto.Cytoscape(
